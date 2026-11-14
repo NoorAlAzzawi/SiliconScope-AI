@@ -115,9 +115,9 @@ export const DEMO_RUN_CANDIDATE: RunDetail = {
 };
 
 // Comparison: baseline (A) vs candidate (B).
-// BM_cpu_integer:    +14.9% → regression C1  (mean: 125ms vs 143.625ms)
-// BM_memory_bandwidth: -7.8% → no change C4  (mean: 250ms vs 230.5ms)
-// BM_cache_access:    +1.2% → inconclusive C3, CV 8.4%/9.1% → high_cv flag
+// BM_cpu_integer:       +14.9% → Regression Detected    (mean: 125ms vs 143.625ms, pAdj=0.0003)
+// BM_memory_bandwidth:  −7.8%  → No Regression Detected (mean: 250ms vs 230.5ms, improvement)
+// BM_cache_access:      +3.5%  → Inconclusive           (pAdj=0.08 ≥ 0.05, C5; high_cv flag)
 export const DEMO_COMPARISON: ComparisonResult = {
   comparison_id: DEMO_COMPARISON_ID,
   session_a_id: DEMO_SESSION_A_ID,
@@ -131,7 +131,7 @@ export const DEMO_COMPARISON: ComparisonResult = {
       canonical_name: 'BM_cpu_integer',
       metric: 'real_time_ns',
       polarity: 'LIB',
-      classification: 'C1',
+      classification: 'Regression Detected',
       flags: [],
       delta_pct: 14.9,
       regression_effect: 14.9,
@@ -152,7 +152,7 @@ export const DEMO_COMPARISON: ComparisonResult = {
       canonical_name: 'BM_memory_bandwidth',
       metric: 'real_time_ns',
       polarity: 'LIB',
-      classification: 'C4',
+      classification: 'No Regression Detected',
       flags: [],
       delta_pct: -7.8,
       regression_effect: -7.8,
@@ -173,18 +173,18 @@ export const DEMO_COMPARISON: ComparisonResult = {
       canonical_name: 'BM_cache_access',
       metric: 'real_time_ns',
       polarity: 'LIB',
-      classification: 'C3',
+      classification: 'Inconclusive',
       flags: ['high_cv'],
-      delta_pct: 1.2,
-      regression_effect: 1.2,
-      t_statistic: 0.3,
-      p_raw: 0.78,
-      p_adjusted: 0.78,
-      reason_code: 'INCONCLUSIVE_HIGH_CV',
+      delta_pct: 3.5,
+      regression_effect: 3.5,
+      t_statistic: 1.8,
+      p_raw: 0.08,
+      p_adjusted: 0.08,
+      reason_code: null,
       n_baseline: 10,
       n_candidate: 10,
       mean_baseline_ns: 45_000_000,
-      mean_candidate_ns: 45_540_000,
+      mean_candidate_ns: 46_575_000,
       cv_baseline_pct: 8.4,
       cv_candidate_pct: 9.1,
       caveats: [
@@ -193,7 +193,7 @@ export const DEMO_COMPARISON: ComparisonResult = {
     },
   ],
   overall_summary: {
-    label: 'Regression detected',
+    label: 'Regression Detected',
     k1: 1,
     k2: 0,
     k3: 1,
@@ -204,6 +204,7 @@ export const DEMO_COMPARISON: ComparisonResult = {
     'BM_cpu_integer: regression detected (+14.9%; baseline 125.000 ms vs. candidate 143.625 ms, ' +
     "Welch's t=8.40, Holm–Bonferroni-adjusted p=0.0003). " +
     'BM_memory_bandwidth: no significant change detected (−7.8%; baseline 250.000 ms vs. candidate 230.500 ms, ' +
-    'Holm–Bonferroni-adjusted p=0.0003). ' +
-    'BM_cache_access: inconclusive — high variance (CV 8.4% / 9.1%) reduces detection sensitivity.',
+    'improvement, Holm–Bonferroni-adjusted p=0.0003). ' +
+    'BM_cache_access: inconclusive (+3.5%; Holm–Bonferroni-adjusted p=0.08 ≥ 0.05). ' +
+    'High variance (CV 8.4% / 9.1%) reduces detection sensitivity.',
 };

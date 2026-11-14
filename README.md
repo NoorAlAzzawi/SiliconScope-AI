@@ -34,9 +34,9 @@ Two pre-configured benchmark sessions are included:
 1. The **Run History** page lists both sessions with timestamps and sync status.
 2. Click **Compare Demo Runs →** on the home page to trigger a pre-configured comparison.
 3. The **Comparison Result** page demonstrates three classification outcomes across three metrics:
-   - **BM_cpu_integer** — Regression Detected (C1): +14.9%, 125 ms → 143.6 ms, N=30, CV ≈1.5%
-   - **BM_memory_bandwidth** — No Change (C4): −7.8%, 250 ms → 230.5 ms
-   - **BM_cache_access** — Inconclusive (C3): +1.2%, 45 ms → 45.5 ms, N=10; a high-variance caveat is shown because CV exceeds 5%
+   - **BM_cpu_integer** — Regression Detected: +14.9%, 125 ms → 143.6 ms, N=30, CV ≈1.5%
+   - **BM_memory_bandwidth** — No Regression Detected: −7.8%, 250 ms → 230.5 ms (improvement)
+   - **BM_cache_access** — Inconclusive: +3.5%, 45 ms → 46.6 ms, N=10, pAdj=0.08; a high-variance caveat is shown because CV exceeds 5%
 4. Click any run row to view session detail with raw measurement rows.
 
 ### Demo disclosure
@@ -142,7 +142,7 @@ Two pre-configured benchmark sessions are included:
 
 The comparison engine applies Welch's t-test with Holm–Bonferroni correction across all metrics in a comparison. Per metric, it returns:
 
-- **Classification**: Regression Detected, Possible Regression, No Change, Inconclusive — with specific guard conditions for constant-sample paths, low N, and not-evaluated states
+- **Classification**: Regression Detected, Possible Regression, No Regression Detected, Inconclusive — with specific guard conditions for constant-sample paths, low N, and not-evaluated states
 - **delta_pct** and **regression_effect**: signed relative change with practical threshold classification
 - **n_baseline / n_candidate**: raw sample counts
 - **mean_baseline_ns / mean_candidate_ns**: actual mean timings in nanoseconds, formatted as ns / µs / ms in the dashboard and rule-based explanation
@@ -159,7 +159,7 @@ Statistical limitations are surfaced explicitly: low-N warnings, high-variance c
 - Run history list with pagination and debounced free-text search
 - Session detail view with raw measurement rows
 - Comparison result page:
-  - Overall summary label (Regression Detected / Possible Regression / No Change / Inconclusive) with count breakdown
+  - Overall summary label (Regression Detected / Possible Regression / No Regression Detected / Inconclusive) with count breakdown
   - Per-metric table: Canonical Name, Project, Metric, Classification, Change, Baseline N, Candidate N, Baseline Mean, Candidate Mean, Baseline CV, Candidate CV
   - Caveats row (per metric) for high-variance warnings
   - Confounding factors table

@@ -4,6 +4,8 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <ctime>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -81,17 +83,26 @@ inline AggregateStats compute_stats(std::vector<double> samples) {
     return s;
 }
 
+// Return current time in nanoseconds via CLOCK_MONOTONIC_RAW.
+// CLOCK_MONOTONIC_RAW is not subject to NTP or adjtime slew, making it
+// the most stable source for benchmarking on macOS 13+ (always available).
+inline int64_t sscope_clock_now_ns() {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC_RAW, &ts) != 0)
+        throw std::runtime_error("clock_gettime(CLOCK_MONOTONIC_RAW) failed");
+    return static_cast<int64_t>(ts.tv_sec) * 1000000000LL + ts.tv_nsec;
+}
+
 // Calibrate the inner loop count so that one outer iteration takes >= min_ns.
 // Returns the calibrated N_inner.
 template <typename WorkFn>
 uint64_t calibrate(WorkFn work, double min_ns = 10.0e6 /* 10ms */) {
     uint64_t n = 1;
     while (true) {
-        auto t0 = std::chrono::high_resolution_clock::now();
+        int64_t t0 = sscope_clock_now_ns();
         work(n);
-        auto t1 = std::chrono::high_resolution_clock::now();
-        double elapsed = static_cast<double>(
-            std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count());
+        int64_t t1 = sscope_clock_now_ns();
+        double elapsed = static_cast<double>(t1 - t0);
         if (elapsed >= min_ns) return n;
         // Double n, but guard against overflow.
         if (n > UINT64_MAX / 2) return n;

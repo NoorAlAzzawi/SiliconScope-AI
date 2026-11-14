@@ -43,11 +43,10 @@ WorkloadResult run_memory_rand() {
     std::vector<MeasurementRow> rows;
     rows.reserve(MEASUREMENT_ITERATIONS);
     for (int i = 0; i < MEASUREMENT_ITERATIONS; ++i) {
-        auto t0 = std::chrono::high_resolution_clock::now();
+        int64_t t0 = sscope_clock_now_ns();
         run_random_access(n_inner);
-        auto t1 = std::chrono::high_resolution_clock::now();
-        double elapsed_ns = static_cast<double>(
-            std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count());
+        int64_t t1 = sscope_clock_now_ns();
+        double elapsed_ns = static_cast<double>(t1 - t0);
         double per_iter_ns = elapsed_ns / static_cast<double>(n_inner);
         rows.push_back({per_iter_ns, per_iter_ns, n_inner, 0.0, 0.0});
     }
