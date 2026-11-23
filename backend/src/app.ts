@@ -4,6 +4,7 @@ import { runsRouter } from './routes/runs';
 import { comparisonsRouter } from './routes/comparisons';
 import { registerRouter } from './routes/register';
 import { dashboardRouter } from './routes/dashboard';
+import { companionRouter } from './routes/companion';
 import { securityHeaders } from './middleware/securityHeaders';
 import { generalRateLimit, registerRateLimit, loginRateLimit } from './middleware/rateLimit';
 import { logger } from './middleware/logger';
@@ -52,6 +53,7 @@ app.use('/dashboard', loginRateLimit, dashboardRouter);
 app.use('/api/v1/register', registerRateLimit, registerRouter);
 app.use('/api/v1/runs', runsRouter);
 app.use('/api/v1/comparisons', comparisonsRouter);
+app.use('/api/v1/companion', companionRouter);
 
 // Generic 413 handler for body-parser rejections.
 app.use((err: Error & { status?: number; type?: string }, _req: express.Request, res: express.Response, _next: express.NextFunction) => {

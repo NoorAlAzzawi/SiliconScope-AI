@@ -293,7 +293,7 @@ runsRouter.get('/', requireAnyAuth, async (req: Request, res: Response): Promise
       // FR-D-001: CTE paginates first, then LEFT JOIN LATERAL computes primary_metric
       dbPool.query(
         `WITH paginated AS (
-           SELECT s.session_id, s.run_name, s.source, s.import_timestamp,
+           SELECT s.session_id, s.run_name, s.source, s.source_marker, s.import_timestamp,
                   s.submitted_at, s.os_name, s.os_version, s.cpu_name, s.isa,
                   s.build_type, s.git_sha,
                   COUNT(bc.case_id)::int AS benchmark_count

@@ -524,6 +524,64 @@ describe('GET /api/v1/runs — FR-D-003 free-text search', () => {
   });
 });
 
+// ── source_marker field in list response ──────────────────────────────────────
+
+describe('GET /api/v1/runs — source_marker field', () => {
+  it('passes through source_marker="sscope-builtin" for agent runs', async () => {
+    mockListQuery([{
+      session_id: '550e8400-e29b-41d4-a716-446655440030',
+      run_name: 'agent_run',
+      source: 'synthetic',
+      source_marker: 'sscope-builtin',
+      benchmark_count: 5,
+      primary_metric: null,
+    }], 1);
+
+    const res = await request(app)
+      .get('/api/v1/runs')
+      .set('Authorization', 'Bearer test-key');
+
+    expect(res.status).toBe(200);
+    expect(res.body.data[0].source_marker).toBe('sscope-builtin');
+  });
+
+  it('passes through source_marker=null for seeded/imported sessions', async () => {
+    mockListQuery([{
+      session_id: '550e8400-e29b-41d4-a716-446655440031',
+      run_name: 'seeded_run',
+      source: 'synthetic',
+      source_marker: null,
+      benchmark_count: 5,
+      primary_metric: null,
+    }], 1);
+
+    const res = await request(app)
+      .get('/api/v1/runs')
+      .set('Authorization', 'Bearer test-key');
+
+    expect(res.status).toBe(200);
+    expect(res.body.data[0].source_marker).toBeNull();
+  });
+
+  it('passes through source_marker for user-supplied import sessions', async () => {
+    mockListQuery([{
+      session_id: '550e8400-e29b-41d4-a716-446655440032',
+      run_name: 'imported_run',
+      source: 'user-supplied import',
+      source_marker: '/path/to/file.json',
+      benchmark_count: 3,
+      primary_metric: null,
+    }], 1);
+
+    const res = await request(app)
+      .get('/api/v1/runs')
+      .set('Authorization', 'Bearer test-key');
+
+    expect(res.status).toBe(200);
+    expect(res.body.data[0].source_marker).toBe('/path/to/file.json');
+  });
+});
+
 // ── Fingerprint regression — composite sort key ───────────────────────────────
 
 describe('buildCanonicalObject — composite sort key regression', () => {
