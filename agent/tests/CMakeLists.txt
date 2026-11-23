@@ -90,3 +90,42 @@ set_tests_properties(st_offline_no_keychain_regression PROPERTIES
     PASS_REGULAR_EXPRESSION "imported session"
     FAIL_REGULAR_EXPRESSION "Failed to read API key from Keychain"
 )
+
+# ── Integration: env var credential loading, unreachable server ───────────────
+#
+# Verifies SSCOPE_SERVER_URL and SSCOPE_API_KEY are read by the credential
+# loaders in place of the config file / Keychain.
+#
+# A URL pointing to a closed port means probe() returns Unreachable, so sscope
+# exits 0 without syncing — the session ends up in SQLite as sync_status=pending.
+# This confirms the env vars are accepted without any Keychain interaction.
+#
+# Full end-to-end sync (sscope → PostgreSQL) is verified interactively with the
+# companion/scripts/verify-sync-flow.sh helper script after the backend is running.
+add_test(NAME st_sscope_env_creds_no_keychain
+    COMMAND bash -c
+        "set -e; \
+         TMPDIR=$(mktemp -d /tmp/sscope_ctest_envcreds_XXXXXX); \
+         trap 'rm -rf \"\$TMPDIR\"' EXIT; \
+         SSCOPE_SERVER_URL=http://127.0.0.1:19999 \
+         SSCOPE_API_KEY=test-env-key-placeholder \
+         HOME=\"\$TMPDIR\" ${CMAKE_BINARY_DIR}/sscope run \
+             --db \"\$TMPDIR/run.db\" 2>/dev/null; \
+         PENDING=$(sqlite3 \"\$TMPDIR/run.db\" \
+             \"SELECT COUNT(*) FROM sessions WHERE sync_status='pending';\"); \
+         SYNCED=$(sqlite3 \"\$TMPDIR/run.db\" \
+             \"SELECT COUNT(*) FROM sessions WHERE sync_status='synced';\"); \
+         KEYCHAIN_ERR=0; \
+         SSCOPE_SERVER_URL=http://127.0.0.1:19999 \
+         SSCOPE_API_KEY=test-env-key-placeholder \
+         HOME=\"\$TMPDIR\" ${CMAKE_BINARY_DIR}/sscope run \
+             --db \"\$TMPDIR/run2.db\" 2>&1 | grep -q 'Keychain' && KEYCHAIN_ERR=1 || true; \
+         [ \"\$PENDING\" -eq 1 ] || { echo 'FAIL: expected 1 pending session'; exit 1; }; \
+         [ \"\$SYNCED\" -eq 0 ] || { echo 'FAIL: expected 0 synced sessions'; exit 1; }; \
+         [ \"\$KEYCHAIN_ERR\" -eq 0 ] || { echo 'FAIL: Keychain was accessed'; exit 1; }; \
+         echo 'PASS: env var credentials accepted; session stored locally; no Keychain access'"
+)
+set_tests_properties(st_sscope_env_creds_no_keychain PROPERTIES
+    PASS_REGULAR_EXPRESSION "PASS:"
+    FAIL_REGULAR_EXPRESSION "FAIL:"
+)

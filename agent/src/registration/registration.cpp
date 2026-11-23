@@ -174,6 +174,12 @@ static void write_config(const fs::path& dir, const std::string& backend_url) {
 }
 
 std::string load_server_url() {
+    // Env var takes priority over the config file — allows injection in
+    // non-interactive environments (CI, Companion subprocess) without touching
+    // the macOS Keychain or the user's config directory.
+    if (const char* ev = std::getenv("SSCOPE_SERVER_URL"); ev && ev[0] != '\0')
+        return ev;
+
     const char* home = std::getenv("HOME");
     if (!home) return "";
     fs::path cfg_path = fs::path(home) / ".config" / "sscope" / "config.json";
@@ -188,6 +194,12 @@ std::string load_server_url() {
 }
 
 std::string load_api_key() {
+    // Env var takes priority over the macOS Keychain — allows secure credential
+    // injection in non-interactive environments where Keychain is unavailable.
+    // The var is not logged and never appears in argv.
+    if (const char* ev = std::getenv("SSCOPE_API_KEY"); ev && ev[0] != '\0')
+        return ev;
+
     const char* home = std::getenv("HOME");
     if (!home) return "";
     fs::path id_path = fs::path(home) / ".config" / "sscope" / "device_id";
