@@ -627,6 +627,106 @@ tbody tr:hover { background: var(--color-surface); }
 }
 .nav-link:hover { text-decoration: underline; }
 
+/* ── Run log panel ────────────────────────────────────────── */
+.run-log-panel {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  margin-bottom: 20px;
+  overflow: hidden;
+}
+
+.run-log-panel--success {
+  border-color: var(--color-delta-better);
+}
+
+.run-log-panel--warning {
+  border-color: var(--color-warning-border);
+  background: var(--color-warning-bg);
+}
+
+.run-log-panel--error {
+  border-color: var(--color-error-border);
+  background: var(--color-error-bg);
+}
+
+.run-log-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-border);
+  flex-wrap: wrap;
+}
+
+.run-log-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  font-size: 0.9375rem;
+  flex: 1 1 auto;
+}
+
+.run-log-spinner {
+  display: flex;
+  align-items: center;
+}
+
+.run-log-job-id {
+  font-size: 0.8125rem;
+  font-family: var(--font-mono);
+  color: var(--color-text-muted);
+}
+
+.run-log-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.run-log-error-message {
+  margin: 0;
+  padding: 10px 14px;
+  color: var(--color-error-text);
+  font-size: 0.9375rem;
+}
+
+.run-log-workloads {
+  overflow-x: auto;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.run-log-table {
+  font-size: 0.875rem;
+}
+
+.run-log-table th {
+  background: transparent;
+}
+
+.run-log-entries {
+  padding: 8px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 200px;
+  overflow-y: auto;
+}
+
+.run-log-line {
+  font-size: 0.8125rem;
+  font-family: var(--font-mono);
+  white-space: pre-wrap;
+  word-break: break-all;
+  line-height: 1.4;
+}
+
+.run-log-line--workload { color: var(--color-delta-better); }
+.run-log-line--error    { color: var(--color-error-text); }
+.run-log-line--progress { color: var(--color-text-muted); }
+.run-log-line--info     { color: var(--color-text); }
+
 /* ── Responsive ───────────────────────────────────────────── */
 @media (max-width: 600px) {
   .detail-grid {

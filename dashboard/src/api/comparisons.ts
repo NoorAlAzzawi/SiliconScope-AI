@@ -3,12 +3,14 @@ import client from './client';
 
 export async function createComparison(
   session_a_id: string,
-  session_b_id: string
+  session_b_id: string,
+  signal?: AbortSignal
 ): Promise<ComparisonResult> {
-  const res = await client.post<ComparisonResult>('/api/v1/comparisons', {
-    session_a_id,
-    session_b_id,
-  });
+  const res = await client.post<ComparisonResult>(
+    '/api/v1/comparisons',
+    { session_a_id, session_b_id },
+    { signal }
+  );
   return res.data;
 }
 

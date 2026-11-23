@@ -1,4 +1,4 @@
-import { useState, useEffect, type FormEvent } from 'react';
+import { useState, useEffect, useRef, type FormEvent } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import axios from 'axios';
 import { createComparison } from '../api/comparisons';
@@ -25,26 +25,39 @@ export default function ComparePage() {
     Array<{ field: string; issue: string }>
   >([]);
 
-  // Auto-trigger if both URL params present
+  // Guard: persists across StrictMode's cleanup/remount cycle so the second
+  // effect invocation returns early without sending a duplicate request.
+  // AbortController is intentionally omitted from this effect: React StrictMode
+  // cleanup runs synchronously before any async tick, so a cleanup abort would
+  // cancel the first (legitimate) request before it is sent.
+  const inflightRef = useRef(false);
+
+  // Auto-trigger if both URL params present.
   useEffect(() => {
     const a = searchParams.get('a');
     const b = searchParams.get('b');
-    if (a && b) {
-      setSessionA(a);
-      setSessionB(b);
-      runComparison(a, b);
-    }
+    if (!a || !b) return;
+    if (inflightRef.current) return;
+    inflightRef.current = true;
+    setSessionA(a);
+    setSessionB(b);
+    runComparison(a, b).finally(() => {
+      inflightRef.current = false;
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  async function runComparison(a: string, b: string) {
+  async function runComparison(a: string, b: string, signal?: AbortSignal) {
     setLoading(true);
     setError(null);
     setEligibilityDetails([]);
     try {
-      const result = await createComparison(a, b);
+      const result = await createComparison(a, b, signal);
       navigate(`/comparisons/${result.comparison_id}`);
     } catch (err: unknown) {
+      // Silently swallow AbortError — caused by StrictMode cleanup or navigation away.
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (axios.isAxiosError(err) && err.code === 'ERR_CANCELED') return;
       if (axios.isAxiosError(err)) {
         const status = err.response?.status;
         const data = err.response?.data as unknown;

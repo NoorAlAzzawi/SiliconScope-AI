@@ -9,6 +9,7 @@ export interface RunListItem {
   session_id: string;
   run_name: string;
   source: string;
+  source_marker: string | null;
   import_timestamp: string;
   submitted_at: string;
   os_name: string;

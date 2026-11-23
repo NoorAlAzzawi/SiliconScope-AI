@@ -4,6 +4,9 @@ import axios from 'axios';
 import { getRuns } from '../api/runs';
 import type { RunListItem, Pagination } from '../types';
 import Spinner from '../components/Spinner';
+import RunButton from '../components/RunButton';
+import RunLog from '../components/RunLog';
+import { useCompanionRun } from '../hooks/useCompanionRun';
 
 type SourceFilter = 'all' | 'synthetic' | 'user-supplied import';
 
@@ -19,6 +22,7 @@ function formatNs(ns: number): string {
 
 export default function RunsPage() {
   const navigate = useNavigate();
+  const companion = useCompanionRun();
   const [runs, setRuns] = useState<RunListItem[]>([]);
   const [pagination, setPagination] = useState<Pagination | null>(null);
   const [page, setPage] = useState(1);
@@ -120,8 +124,30 @@ export default function RunsPage() {
     <main className="page">
       <header className="page-header">
         <h1>Run History</h1>
-        <Link to="/compare" className="btn">Compare runs</Link>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          {/* RunButton is hidden in demo mode — no companion in that environment */}
+          {import.meta.env.VITE_DEMO_MODE !== 'true' && (
+            <RunButton
+              phase={companion.state.phase}
+              onStart={companion.start}
+              onCancel={companion.cancel}
+            />
+          )}
+          <Link to="/compare" className="btn">Compare runs</Link>
+        </div>
       </header>
+
+      {companion.state.phase !== 'idle' && (
+        <RunLog
+          state={companion.state}
+          onDismiss={companion.dismiss}
+          onRefresh={
+            companion.state.phase === 'persisted_locally' || companion.state.phase === 'synced'
+              ? fetchRuns
+              : undefined
+          }
+        />
+      )}
 
       <section className="filters" aria-label="Filter runs">
         <div className="filter-group">
@@ -266,7 +292,11 @@ export default function RunsPage() {
                               : 'badge badge-imported'
                           }
                         >
-                          {run.source === 'synthetic' ? 'Synthetic' : 'Imported'}
+                          {run.source !== 'synthetic'
+                            ? 'Imported'
+                            : run.source_marker === 'sscope-builtin'
+                              ? 'Agent Run'
+                              : 'Synthetic'}
                         </span>
                       </td>
                       <td>{run.run_name}</td>

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '../../test-utils/renderWithProviders';
@@ -9,7 +9,34 @@ vi.mock('../../api/runs', () => ({
   getRun: vi.fn(),
 }));
 
+// Mock the companion hook so RunsPage tests stay independent of companion logic.
+vi.mock('../../hooks/useCompanionRun', () => ({
+  useCompanionRun: vi.fn(),
+}));
+
 import * as runsApi from '../../api/runs';
+import * as companionHook from '../../hooks/useCompanionRun';
+
+function makeCompanionState(overrides: Partial<import('../../hooks/useCompanionRun').CompanionRunState> = {}) {
+  return {
+    phase: 'idle' as const,
+    jobId: null,
+    workloads: [],
+    log: [],
+    sessionId: null,
+    errorMessage: null,
+    ...overrides,
+  };
+}
+
+function setupIdleCompanion() {
+  vi.mocked(companionHook.useCompanionRun).mockReturnValue({
+    state: makeCompanionState(),
+    start:   vi.fn(),
+    cancel:  vi.fn(),
+    dismiss: vi.fn(),
+  });
+}
 
 const SESSION_A = 'aaaaaaaa-1111-4000-8000-aaaaaaaaaaaa';
 const SESSION_B = 'bbbbbbbb-2222-4000-8000-bbbbbbbbbbbb';
@@ -20,6 +47,7 @@ const runListFixture = {
       session_id: SESSION_A,
       run_name: 'Baseline Run',
       source: 'synthetic',
+      source_marker: null,
       import_timestamp: '2026-11-08T10:00:00.000Z',
       submitted_at: '2026-11-08T10:00:00.000Z',
       os_name: 'macOS',
@@ -35,6 +63,7 @@ const runListFixture = {
       session_id: SESSION_B,
       run_name: 'Candidate Run',
       source: 'synthetic',
+      source_marker: null,
       import_timestamp: '2026-11-08T11:00:00.000Z',
       submitted_at: '2026-11-08T11:00:00.000Z',
       os_name: 'macOS',
@@ -53,6 +82,7 @@ const runListFixture = {
 describe('RunsPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    setupIdleCompanion();
   });
 
   it('shows a spinner while loading', () => {
@@ -150,5 +180,198 @@ describe('RunsPage', () => {
     expect(vi.mocked(runsApi.getRuns).mock.calls[1][0]).toMatchObject({
       source: 'synthetic',
     });
+  });
+});
+
+// ── RunsPage + companion integration ─────────────────────────────────────────
+
+describe('RunsPage companion integration', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(runsApi.getRuns).mockResolvedValue({
+      data: [],
+      pagination: { page: 1, page_size: 25, total_count: 0, total_pages: 0 },
+    });
+  });
+
+  it('shows the "Run Benchmarks" button when companion is idle', async () => {
+    setupIdleCompanion();
+    renderWithProviders(<RunsPage />);
+    await waitFor(() => expect(runsApi.getRuns).toHaveBeenCalled());
+    expect(screen.getByRole('button', { name: /run benchmarks/i })).toBeInTheDocument();
+  });
+
+  it('shows the RunLog panel when companion phase is running', async () => {
+    vi.mocked(companionHook.useCompanionRun).mockReturnValue({
+      state: makeCompanionState({ phase: 'running', jobId: 'test-job-id-0000' }),
+      start:   vi.fn(),
+      cancel:  vi.fn(),
+      dismiss: vi.fn(),
+    });
+    renderWithProviders(<RunsPage />);
+    await waitFor(() => expect(runsApi.getRuns).toHaveBeenCalled());
+
+    expect(screen.getByRole('region', { name: /benchmark run log/i })).toBeInTheDocument();
+  });
+
+  it('shows "Cancel Run" button when companion phase is running', async () => {
+    vi.mocked(companionHook.useCompanionRun).mockReturnValue({
+      state: makeCompanionState({ phase: 'running', jobId: 'test-job-id-0000' }),
+      start:   vi.fn(),
+      cancel:  vi.fn(),
+      dismiss: vi.fn(),
+    });
+    renderWithProviders(<RunsPage />);
+    await waitFor(() => expect(runsApi.getRuns).toHaveBeenCalled());
+    expect(screen.getByRole('button', { name: /cancel run/i })).toBeInTheDocument();
+  });
+
+  it('shows "Refresh results" button when persisted_locally', async () => {
+    vi.mocked(companionHook.useCompanionRun).mockReturnValue({
+      state: makeCompanionState({ phase: 'persisted_locally', jobId: 'test-job-id-0000' }),
+      start:   vi.fn(),
+      cancel:  vi.fn(),
+      dismiss: vi.fn(),
+    });
+    renderWithProviders(<RunsPage />);
+    await waitFor(() => expect(runsApi.getRuns).toHaveBeenCalled());
+    expect(screen.getByRole('button', { name: /refresh results/i })).toBeInTheDocument();
+  });
+
+  it('calls dismiss() when Dismiss is clicked', async () => {
+    const dismiss = vi.fn();
+    vi.mocked(companionHook.useCompanionRun).mockReturnValue({
+      state: makeCompanionState({ phase: 'cancelled', jobId: 'test-job-id-0000' }),
+      start:   vi.fn(),
+      cancel:  vi.fn(),
+      dismiss,
+    });
+    renderWithProviders(<RunsPage />);
+    await waitFor(() => expect(runsApi.getRuns).toHaveBeenCalled());
+    await userEvent.click(screen.getByRole('button', { name: /dismiss/i }));
+    expect(dismiss).toHaveBeenCalledOnce();
+  });
+
+  it('shows no RunLog when companion phase is idle', async () => {
+    setupIdleCompanion();
+    renderWithProviders(<RunsPage />);
+    await waitFor(() => expect(runsApi.getRuns).toHaveBeenCalled());
+    expect(screen.queryByRole('region', { name: /benchmark run log/i })).not.toBeInTheDocument();
+  });
+
+  it('shows RunLog with "Syncing with backend…" when sync_pending', async () => {
+    vi.mocked(companionHook.useCompanionRun).mockReturnValue({
+      state: makeCompanionState({ phase: 'sync_pending', jobId: 'test-job-id-0000', sessionId: 'sess-0001' }),
+      start:   vi.fn(),
+      cancel:  vi.fn(),
+      dismiss: vi.fn(),
+    });
+    renderWithProviders(<RunsPage />);
+    await waitFor(() => expect(runsApi.getRuns).toHaveBeenCalled());
+    expect(screen.getByRole('region', { name: /benchmark run log/i })).toBeInTheDocument();
+    expect(screen.getByText('Syncing with backend…')).toBeInTheDocument();
+  });
+
+  it('shows "Refresh results" button when synced', async () => {
+    vi.mocked(companionHook.useCompanionRun).mockReturnValue({
+      state: makeCompanionState({ phase: 'synced', jobId: 'test-job-id-0000', sessionId: 'sess-0001' }),
+      start:   vi.fn(),
+      cancel:  vi.fn(),
+      dismiss: vi.fn(),
+    });
+    renderWithProviders(<RunsPage />);
+    await waitFor(() => expect(runsApi.getRuns).toHaveBeenCalled());
+    expect(screen.getByRole('button', { name: /refresh results/i })).toBeInTheDocument();
+  });
+});
+
+// ── RunsPage demo mode ────────────────────────────────────────────────────────
+
+describe('RunsPage demo mode', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(runsApi.getRuns).mockResolvedValue({
+      data: [],
+      pagination: { page: 1, page_size: 25, total_count: 0, total_pages: 0 },
+    });
+    setupIdleCompanion();
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('hides the RunButton when VITE_DEMO_MODE is "true"', async () => {
+    vi.stubEnv('VITE_DEMO_MODE', 'true');
+    renderWithProviders(<RunsPage />);
+    await waitFor(() => expect(runsApi.getRuns).toHaveBeenCalled());
+    expect(screen.queryByRole('button', { name: /run benchmarks/i })).not.toBeInTheDocument();
+  });
+
+  it('shows the RunButton when VITE_DEMO_MODE is not set', async () => {
+    vi.stubEnv('VITE_DEMO_MODE', '');
+    renderWithProviders(<RunsPage />);
+    await waitFor(() => expect(runsApi.getRuns).toHaveBeenCalled());
+    expect(screen.getByRole('button', { name: /run benchmarks/i })).toBeInTheDocument();
+  });
+});
+
+// ── Source label display ──────────────────────────────────────────────────────
+
+describe('RunsPage source label display', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    setupIdleCompanion();
+  });
+
+  function makeRun(source: string, source_marker: string | null) {
+    return {
+      session_id: 'cccccccc-3333-4000-8000-cccccccccccc',
+      run_name: 'test run',
+      source,
+      source_marker,
+      import_timestamp: '2026-11-15T00:00:00.000Z',
+      submitted_at: '2026-11-15T00:00:00.000Z',
+      os_name: 'macOS',
+      os_version: '14.3.1',
+      cpu_name: 'Apple M2',
+      isa: 'arm64',
+      build_type: 'Release',
+      git_sha: null,
+      benchmark_count: 5,
+      primary_metric: null,
+    };
+  }
+
+  it('displays "Agent Run" for source=synthetic and source_marker=sscope-builtin', async () => {
+    vi.mocked(runsApi.getRuns).mockResolvedValueOnce({
+      data: [makeRun('synthetic', 'sscope-builtin')],
+      pagination: { page: 1, page_size: 25, total_count: 1, total_pages: 1 },
+    });
+    renderWithProviders(<RunsPage />);
+    await screen.findByText('test run');
+    expect(screen.getByText('Agent Run')).toBeInTheDocument();
+  });
+
+  it('displays "Synthetic" for source=synthetic and source_marker=null', async () => {
+    vi.mocked(runsApi.getRuns).mockResolvedValueOnce({
+      data: [makeRun('synthetic', null)],
+      pagination: { page: 1, page_size: 25, total_count: 1, total_pages: 1 },
+    });
+    renderWithProviders(<RunsPage />);
+    await screen.findByText('test run');
+    // Scope to the table — "Synthetic" also appears as a filter <option>.
+    expect(within(screen.getByRole('table')).getByText('Synthetic')).toBeInTheDocument();
+  });
+
+  it('displays "Imported" for source=user-supplied import', async () => {
+    vi.mocked(runsApi.getRuns).mockResolvedValueOnce({
+      data: [makeRun('user-supplied import', '/path/to/file.json')],
+      pagination: { page: 1, page_size: 25, total_count: 1, total_pages: 1 },
+    });
+    renderWithProviders(<RunsPage />);
+    await screen.findByText('test run');
+    // Scope to the table — "Imported" also appears as a filter <option>.
+    expect(within(screen.getByRole('table')).getByText('Imported')).toBeInTheDocument();
   });
 });

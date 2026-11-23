@@ -42,6 +42,12 @@ test('demo comparison result page shows high_cv caveat for BM_cache_access', asy
   ).toBeVisible();
 });
 
+test('no Run Benchmarks button in demo mode', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByRole('cell', { name: /Demo Run/i }).first()).toBeVisible();
+  await expect(page.getByRole('button', { name: /run benchmarks/i })).not.toBeVisible();
+});
+
 test('no requests are made to /api/ or /dashboard/ backend endpoints', async ({ page }) => {
   const backendRequests: string[] = [];
 

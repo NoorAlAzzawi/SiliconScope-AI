@@ -1,6 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { StrictMode } from 'react';
+import { screen, waitFor, render } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
+import { AuthContext } from '../../hooks/useAuth';
 import { renderWithProviders } from '../../test-utils/renderWithProviders';
 import ComparePage from '../ComparePage';
 
@@ -67,6 +70,7 @@ describe('ComparePage', () => {
       expect(comparisonsApi.createComparison).toHaveBeenCalledWith(
         SESSION_A,
         SESSION_B,
+        undefined,  // auto-trigger does not use an AbortController
       ),
     );
   });
@@ -86,6 +90,7 @@ describe('ComparePage', () => {
       expect(comparisonsApi.createComparison).toHaveBeenCalledWith(
         SESSION_A,
         SESSION_B,
+        undefined,  // form submit path does not use an AbortController
       ),
     );
   });
@@ -140,6 +145,54 @@ describe('ComparePage', () => {
         'Backend unavailable',
       ),
     );
+  });
+
+  it('fires createComparison exactly once when both params are present under React StrictMode', async () => {
+    // StrictMode mounts components twice in development, running effects twice.
+    // The useRef inflight guard must prevent the second invocation from sending
+    // a duplicate request — which would otherwise produce duplicate DB records.
+    vi.mocked(comparisonsApi.createComparison).mockResolvedValue(comparisonFixture);
+
+    render(
+      <StrictMode>
+        <AuthContext.Provider
+          value={{ isAuthenticated: true, setAuthenticated: () => undefined }}
+        >
+          <MemoryRouter initialEntries={[`/compare?a=${SESSION_A}&b=${SESSION_B}`]}>
+            <ComparePage />
+          </MemoryRouter>
+        </AuthContext.Provider>
+      </StrictMode>,
+    );
+
+    await waitFor(() =>
+      expect(comparisonsApi.createComparison).toHaveBeenCalledWith(
+        SESSION_A,
+        SESSION_B,
+        undefined,  // auto-trigger does not use an AbortController
+      ),
+    );
+    // Exactly one call — not two.
+    expect(comparisonsApi.createComparison).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not show an error when the auto-trigger is aborted (StrictMode cleanup)', async () => {
+    // AbortError / ERR_CANCELED must be silently swallowed — not shown to the user.
+    const abortErr = Object.assign(new Error('canceled'), {
+      isAxiosError: true,
+      code: 'ERR_CANCELED',
+    });
+    vi.mocked(comparisonsApi.createComparison).mockRejectedValueOnce(abortErr);
+
+    renderWithProviders(<ComparePage />, {
+      initialEntries: [`/compare?a=${SESSION_A}&b=${SESSION_B}`],
+    });
+
+    // Wait for loading state to clear — no alert should appear.
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Compare' })).not.toBeDisabled(),
+    );
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
   it('disables the Compare button while a request is in flight', async () => {
