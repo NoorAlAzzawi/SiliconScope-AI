@@ -237,6 +237,17 @@ psql sscope -f backend/migrations/002_protect_content_fingerprint.sql
 
 > **Note**: `000_create_roles.sql` creates the `sscope_migrations` and `sscope_app` roles at the **PostgreSQL cluster level** (they are shared across all databases on the instance). The script uses `IF NOT EXISTS` guards and is safe to rerun. Running it requires a PostgreSQL superuser account.
 
+Both roles are created without passwords. Set a password for the application role before configuring `DATABASE_URL` in the next step:
+
+```bash
+# Generate a strong random password (Node's built-in crypto module — no npm install required):
+node -e "console.log(require('crypto').randomBytes(24).toString('base64url'))"
+# Set it on the role (run as a PostgreSQL superuser):
+psql sscope -c "ALTER ROLE sscope_app WITH PASSWORD 'paste-generated-password-here';"
+```
+
+The `base64url` output uses only letters, digits, `-`, and `_`, so no percent-encoding is needed in `DATABASE_URL`. If you use a custom password containing `@`, `/`, `%`, or `:`, percent-encode those characters in the connection string (e.g., `/` → `%2F`).
+
 ### 3. Configure the backend
 
 ```bash
@@ -247,16 +258,11 @@ Edit `backend/.env`:
 
 ```
 DATABASE_URL=postgres://sscope_app:REPLACE_WITH_STRONG_PASSWORD@localhost:5432/sscope
-SSCOPE_DASHBOARD_PASSWORD=   # bcrypt hash (cost 12) of your chosen dashboard password
+SSCOPE_DASHBOARD_PASSWORD=   # bcrypt hash — generate in Step 4 after npm install
 PORT=3000
 ```
 
-`SSCOPE_DASHBOARD_PASSWORD` must be set before the backend accepts dashboard logins. Without it, `POST /dashboard/login` returns HTTP 503.
-
-To generate a hash:
-```bash
-node -e "const b = require('bcryptjs'); b.hash('yourpassword', 12).then(h => console.log(h));"
-```
+`SSCOPE_DASHBOARD_PASSWORD` must be set before the backend accepts dashboard logins. Without it, `POST /dashboard/login` returns HTTP 503. Leave it blank for now — generate and add the hash after installing dependencies in Step 4.
 
 ### 4. Install dependencies
 
@@ -265,11 +271,28 @@ cd backend && npm install
 cd dashboard && npm install
 ```
 
+Now generate a bcrypt hash for your chosen dashboard password (`bcryptjs` is now installed in `backend/node_modules/`):
+
+```bash
+(cd backend && node -e "const b = require('bcryptjs'); b.hash('yourpassword', 12).then(h => console.log(h));")
+```
+
+Paste the printed hash into `backend/.env` **wrapped in single quotes**:
+
+```
+SSCOPE_DASHBOARD_PASSWORD='$2a$12$your-generated-hash-here'
+```
+
+Bcrypt hashes contain `$` and may contain `/` and `.` — single quotes prevent shell expansion during `source` and preserve the hash exactly.
+
 ### 5. Start the backend
 
 ```bash
+set -a; source backend/.env; set +a
 cd backend && npm run dev
 ```
+
+The backend reads all configuration from environment variables. `set -a; source backend/.env; set +a` exports every variable in `backend/.env` into the current shell before `npm run dev` starts. Run this once per terminal session before starting the backend.
 
 On startup, the backend prints a one-time registration token to stdout:
 
