@@ -62,11 +62,18 @@ Two pre-configured benchmark sessions are included:
 │  │  sscope CLI (C++20)     │  Synthetic workloads, import    │
 │  │  SQLite local store     │  Google Benchmark JSON          │
 │  │  macOS Keychain auth    │  Offline-first, auto-sync       │
-│  └────────────┬────────────┘                                 │
-│               │  POST /api/v1/runs  (Bearer API key)         │
-└───────────────┼──────────────────────────────────────────────┘
-                │
-                ▼
+│  └──────────┬──────────────┘                                 │
+│             │  POST /api/v1/runs  (Bearer API key)           │
+│             │                                                │
+│  ┌──────────▼──────────────┐                                 │
+│  │  Local Companion        │  Launches sscope, streams       │
+│  │  (Node.js, port 2727)   │  progress, proxied by backend   │
+│  │  loopback-only          │  via shared secret auth         │
+│  └──────────┬──────────────┘                                 │
+│             │  POST /run  (COMPANION_SECRET Bearer)          │
+└─────────────┼────────────────────────────────────────────────┘
+              │
+              ▼
 ┌──────────────────────────────────────────────────────────────┐
 │  Backend (Node.js / TypeScript / Express)                    │
 │                                                              │
@@ -75,6 +82,11 @@ Two pre-configured benchmark sessions are included:
 │  │ one-time   │  │  POST+GET  │  │  statistical         │    │
 │  │ setup token│  │  idempotent│  │  regression engine   │    │
 │  └────────────┘  └────────────┘  └──────────────────────┘    │
+│                                                              │
+│  ┌─────────────────────────────────────────────────────┐     │
+│  │  /api/v1/companion  (dashboard session + loopback)  │     │
+│  │  Proxies Run Benchmarks requests to Local Companion │     │
+│  └─────────────────────────────────────────────────────┘     │
 │                                                              │
 │  PostgreSQL 16 — provenance-immutable schema                 │
 └──────────────────────────────┬───────────────────────────────┘
@@ -86,6 +98,8 @@ Two pre-configured benchmark sessions are included:
 │  Run history list · Session detail · Side-by-side compare    │
 │  Pagination · Free-text search · JSON export                 │
 │  Shared authenticated layout · Session-aware logout nav      │
+│  Run Benchmarks button — streams live progress via SSE       │
+│  Source labels: Agent Run / Synthetic / Imported             │
 └──────────────────────────────────────────────────────────────┘
 ```
 
@@ -97,6 +111,7 @@ Two pre-configured benchmark sessions are included:
 |-----------|-----------|
 | **Agent** | C++20, CMake ≥ 3.21, SQLite 3 (WAL mode, amalgamation), libcurl, Security.framework (macOS Keychain), nlohmann/json (single-header), Ryu d2s (double→string) |
 | **Backend** | Node.js 20, Express 4.18, TypeScript 5.2, PostgreSQL 16, pino 9.5 (structured logging), bcryptjs, json-canonicalize (RFC 8785 JCS), uuid |
+| **Local Companion** | Node.js 20, TypeScript 5.2, Express 4.18 (loopback-only), SSE for live job streaming, shared-secret authentication |
 | **Dashboard** | React 19, React Router 7, Vite 8, TypeScript 7.0, Axios, oxlint |
 | **Testing** | GoogleTest + ctest (C++), Jest 29 + Supertest (backend), Vitest 5.1 + React Testing Library 16.3 (dashboard components), Playwright 1.65 (E2E) |
 
@@ -136,7 +151,21 @@ Two pre-configured benchmark sessions are included:
 - `GET /api/v1/runs/:id` — single run detail with full raw measurement rows
 - `POST /api/v1/comparisons` — Welch's t-test statistical comparison engine
 - `GET /api/v1/comparisons/:id` — comparison result retrieval (returns stored JSONB unchanged)
+- `POST /api/v1/companion/run` — proxy to Local Companion: launches `sscope run`, returns a `job_id`
+- `GET /api/v1/companion/status` — proxy to Local Companion: returns current job status
+- `GET /api/v1/companion/events/:jobId` — proxy to Local Companion: streams SSE workload progress
+- `DELETE /api/v1/companion/run/:jobId` — proxy to Local Companion: cancels the running job
 - `POST /dashboard/login` / `POST /dashboard/logout` — bcrypt session authentication
+
+### Local Companion (Node.js / TypeScript)
+
+A lightweight loopback-only service that runs on the developer's machine alongside the backend. It manages a single in-flight benchmark job at a time and communicates over `COMPANION_SECRET` Bearer authentication.
+
+- `POST /run` — starts a `sscope run` subprocess, returns a `job_id`
+- `GET /events/:jobId` — SSE stream of workload progress, benchmark results, and sync status
+- `DELETE /run/:jobId` — requests cancellation of the running job
+- `GET /status` — returns current job state
+- `GET /health` — liveness probe
 
 ### Statistical Engine
 
@@ -157,6 +186,8 @@ Statistical limitations are surfaced explicitly: low-N warnings, high-variance c
 
 - Authenticated login/logout with session cookie; shared `AuthLayout` navigation bar with logout on all protected pages
 - Run history list with pagination and debounced free-text search
+- **Run Benchmarks** button — launches a benchmark run via the Local Companion, streams live per-workload progress and sync status via SSE; shows a live log panel during execution
+- Source labels distinguish **Agent Run** (live `sscope run` via companion), **Synthetic** (seeded or imported benchmark data), and **Imported** (user-supplied Google Benchmark JSON)
 - Session detail view with raw measurement rows
 - Comparison result page:
   - Overall summary label (Regression Detected / Possible Regression / No Regression Detected / Inconclusive) with count breakdown
@@ -311,13 +342,47 @@ Copy this token — it is consumed on first use.
 
 The agent stores the API key in the macOS Keychain and the backend URL in `~/.config/sscope/`.
 
-### 7. Start the dashboard
+### 7. Configure and start the Local Companion
+
+```bash
+cp companion/.env.example companion/.env
+```
+
+Edit `companion/.env`:
+
+```
+COMPANION_SECRET=   # must match COMPANION_SECRET in backend/.env exactly
+SSCOPE_BINARY_PATH=/absolute/path/to/agent/build/sscope
+```
+
+Then start the companion:
+
+```bash
+cd companion && npm install && npm run dev
+```
+
+The companion listens on `http://127.0.0.1:2727` (loopback only). The backend proxies dashboard Run Benchmarks requests to it.
+
+### 8. Start the dashboard
 
 ```bash
 cd dashboard && npm run dev
 ```
 
 Navigate to `http://localhost:5173` and log in with the password whose hash you set in step 3.
+
+### Quick start (all services)
+
+`scripts/dev.sh` starts all three services (backend, companion, dashboard) in a single terminal with colour-prefixed output:
+
+```bash
+./scripts/dev.sh           # start all three services
+./scripts/dev.sh backend   # start only the backend
+./scripts/dev.sh companion # start only the companion
+./scripts/dev.sh dashboard # start only the dashboard
+```
+
+Prerequisites: `backend/.env` and `companion/.env` must both exist with matching `COMPANION_SECRET` values.
 
 ---
 
@@ -330,10 +395,10 @@ cd agent/build
 ctest --output-on-failure
 ```
 
-**13 CTest targets, all passing** (≈17 s). The suite comprises two categories:
+**14 CTest targets, all passing** (≈17 s). The suite comprises two categories:
 
 - **11 GoogleTest suites — 157 individual test cases**: Credentials (4), RFC 8785 JCS fingerprint (41), Import pipeline (27), Local database (13), Platform metadata (8), Synthetic workloads (16), Statistics (9), Sync client (12), Security invariants (11), Pending flush (12), Run persistence (4)
-- **2 system-level integration tests** that compile and run the `sscope` binary end-to-end: `st_sscope_run_stores_session` and `st_offline_no_keychain_regression`
+- **3 system-level integration tests** that compile and run the `sscope` binary end-to-end: `st_sscope_run_stores_session`, `st_offline_no_keychain_regression`, and `st_sscope_env_creds_no_keychain`
 
 ### Backend tests (Jest + Supertest)
 
@@ -341,9 +406,9 @@ ctest --output-on-failure
 cd backend && npm test
 ```
 
-**138 tests pass; 8 are skipped** across 8 test suites. The skipped tests require a live PostgreSQL instance, a running backend process, or manual Keychain interaction — all have documented `test.skip` annotations. No database is required to run `npm test`.
+**164 tests pass; 8 are skipped** across 9 test suites. The skipped tests require a live PostgreSQL instance, a running backend process, or manual Keychain interaction — all have documented `test.skip` annotations. No database is required to run `npm test`.
 
-Suites: comparison engine (mean fields, CV fields, guard conditions, Holm–Bonferroni), explanation generator (label correctness, mean formatting), route handlers (fingerprint verification, pagination, CV mapping, confounding factor display), statistics, and utilities.
+Suites: comparison engine (mean fields, CV fields, guard conditions, Holm–Bonferroni), explanation generator (label correctness, mean formatting), route handlers (fingerprint verification, pagination, CV mapping, confounding factor display, `source_marker` passthrough), companion proxy routes, statistics, and utilities.
 
 ### Dashboard unit and structural tests (Vitest + React Testing Library)
 
@@ -351,17 +416,21 @@ Suites: comparison engine (mean fields, CV fields, guard conditions, Holm–Bonf
 cd dashboard && npm test
 ```
 
-**66 tests pass** across 9 test files:
+**153 tests pass** across 13 test files:
 
 | File | Tests | Coverage |
 |------|-------|----------|
 | `AuthLayout.test.tsx` | 4 | Logout button rendering, logout success/failure, error clearing |
 | `ProtectedRoute.test.tsx` | 3 | Loading state, unauthenticated redirect, authenticated rendering |
 | `LoginPage.test.tsx` | 6 | Form rendering, submission, 401/503/network error states |
-| `RunsPage.test.tsx` | 7 | List rendering, empty state, 503 error, checkbox selection, pagination |
+| `RunsPage.test.tsx` | 20 | List rendering, empty state, 503 error, checkbox selection, pagination, source label display (Agent Run / Synthetic / Imported) |
 | `RunDetailPage.test.tsx` | 6 | Spinner, run metadata, benchmark table, 404/503 errors |
-| `ComparePage.test.tsx` | 8 | UUID inputs, search param pre-fill, auto-trigger, 400/404/503, in-flight state |
-| `ComparisonResultPage.test.tsx` | 14 | Summary label, per-metric table, mean columns, CV columns, caveats row, old-JSONB backward compat, export |
+| `ComparePage.test.tsx` | 10 | UUID inputs, search param pre-fill, auto-trigger, 400/404/503, in-flight state, StrictMode double-fire guard |
+| `ComparisonResultPage.test.tsx` | 21 | Summary label, per-metric table, mean columns, CV columns, caveats row, disclaimer rendering, old-JSONB backward compat, export, summary label CSS classes |
+| `RunButton.test.tsx` | 8 | Run Benchmarks button phase states and interactions |
+| `RunLog.test.tsx` | 18 | Live log panel rendering, SSE phase transitions |
+| `companion.test.ts` | 15 | Companion API client function calls and error handling |
+| `useCompanionRun.test.ts` | 24 | Companion run hook state machine (idle → running → synced) |
 | `demoApiAdapter.test.ts` | 11 | 5 matched routes return correct fixtures; 3 unmatched URLs throw explicitly; 3 tests confirm `fetch` and `XMLHttpRequest` are never called |
 | `demoIsolation.test.tsx` | 7 | No static demo imports in production source files; dynamic import only in `main.tsx`; `.env` and `.env.production` clean; `ProtectedRoute` auth enforcement unchanged |
 
@@ -422,9 +491,10 @@ The integration suite runs 11 tests covering the full HTTP pipeline: registratio
 | Suite | Framework | Result | Backend required |
 |-------|-----------|--------|-----------------|
 | C++ agent (11 GoogleTest suites) | GoogleTest + ctest | 157 cases pass | No |
-| C++ agent (system tests) | ctest binary | 2 pass | No |
-| Backend unit + route tests | Jest 29 + Supertest | 138 pass, 8 skipped | No |
-| Dashboard Vitest (component + demo unit/structural) | Vitest 5.1 + RTL 16.3 | 66 pass | No |
+| C++ agent (system tests) | ctest binary | 3 pass | No |
+| Backend unit + route tests | Jest 29 + Supertest | 164 pass, 8 skipped | No |
+| Companion unit tests (3 suites) | Jest 29 | 48 pass | No |
+| Dashboard Vitest (component + demo unit/structural) | Vitest 5.1 + RTL 16.3 | 153 pass | No |
 | Dashboard production smoke E2E (mocked API) | Playwright 1.65 | 7 pass | No (mocked) |
 | Dashboard demo E2E (synthetic fixtures) | Playwright 1.65 | 10 pass | No |
 | Backend integration (live DB) | Jest 29 | 11 pass | Yes (Docker) |
@@ -443,7 +513,7 @@ The interactive demo is deployed automatically on every push to `main` that touc
 
 1. `actions/configure-pages@v5` — validates that Pages is enabled before spending CI minutes building
 2. Install dependencies with `npm ci` (Node 22, satisfying Vite 8's `^20.19.0 || >=22.12.0` engine requirement)
-3. Run all 66 Vitest unit and structural tests
+3. Run all 153 Vitest unit and structural tests
 4. Build demo: `npm run build:demo` → `tsc -b && vite build --mode demo --outDir dist-demo` (base path `/SiliconScope-AI/`)
 5. Safety scan of `dist-demo/`: rejects `.env` files, `*.pem` / `*.key` / `*.p12` / `*.pfx` files, and any file containing a PEM private-key header; aborts deployment on any match
 6. Verify demo fixture strings are present in the built bundle
@@ -503,10 +573,11 @@ Phase 1 MVP is complete (November 2026). macOS is the validated platform.
 - Device registration, synthetic CPU and memory workloads, Google Benchmark JSON import with 5-stage validation
 - Offline-first SQLite storage with automatic HTTP sync and idempotent run submission
 - Statistical regression detection: Welch's t-test, Holm–Bonferroni correction, CV reporting, confounding factor detection, CI eligibility gate
-- React dashboard: authenticated sessions with shared navigation layout, run history with free-text search, comparison result view with mean timings and caveats, JSON export
+- Local Companion service: loopback-only Node.js process that launches `sscope run`, streams SSE progress to the dashboard, and authenticates to the backend via a shared secret
+- React dashboard: authenticated sessions with shared navigation layout, run history with free-text search, Run Benchmarks button with live log panel, source labels (Agent Run / Synthetic / Imported), comparison result view with mean timings and caveats, JSON export
 - Interactive demo dashboard: browser-only preview with synthetic fixtures, fail-closed axios adapter, `HashRouter`-based routing, and static auth bypass; production bundle isolation verified at three levels (Vitest structural tests, bundle grep, Playwright network guard)
 - GitHub Pages deployment via GitHub Actions with artifact safety scanning; published at <https://nooralazzawi.github.io/SiliconScope-AI/>
-- Comprehensive test suite: 157 C++ GoogleTest cases + 2 system tests, 138 backend tests, 66 dashboard Vitest tests (component + demo unit/structural), 7 production smoke E2E tests, 10 demo E2E tests, 11 backend integration tests
+- Comprehensive test suite: 157 C++ GoogleTest cases + 3 system tests, 164 backend tests (8 skipped), 48 companion tests, 153 dashboard Vitest tests (13 test files), 7 production smoke E2E tests, 10 demo E2E tests, 11 backend integration tests
 
 **Production hardening — planned post-Phase 1**:
 - Replace in-memory session store with a persistent, process-independent store (Redis or database-backed) so sessions survive backend restarts
