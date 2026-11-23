@@ -27,9 +27,9 @@ function deltaClass(delta: number | null): string {
 
 function summaryLabelClass(label: string): string {
   const l = label.toLowerCase();
-  if (l.includes('regression detected')) return 'summary-label summary-label-regression';
+  if (l.includes('no regression'))       return 'summary-label summary-label-ok';
   if (l.includes('possible regression')) return 'summary-label summary-label-possible';
-  if (l.includes('no regression')) return 'summary-label summary-label-ok';
+  if (l.includes('regression detected')) return 'summary-label summary-label-regression';
   return 'summary-label summary-label-inconclusive';
 }
 
@@ -111,7 +111,7 @@ export default function ComparisonResultPage() {
         {' '}
         <span style={{ fontWeight: 400, fontSize: '0.875em' }}>
           ({result.overall_summary.k1} regression · {result.overall_summary.k2} possible ·{' '}
-          {result.overall_summary.k3} inconclusive · {result.overall_summary.k4} no change
+          {result.overall_summary.k3} inconclusive · {result.overall_summary.k4} no regression
           {' '}/ {result.overall_summary.m} total)
         </span>
       </div>
@@ -135,7 +135,8 @@ export default function ComparisonResultPage() {
 
       {result.mandatory_disclaimer && (
         <div className="disclaimer" role="note">
-          <strong>Warning:</strong> {result.mandatory_disclaimer}
+          <strong>Warning:</strong>{' '}
+          {result.mandatory_disclaimer.replace(/^\*\*Warning:\*\*\s*/, '')}
         </div>
       )}
 

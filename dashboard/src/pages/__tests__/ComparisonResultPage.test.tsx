@@ -249,4 +249,82 @@ describe('ComparisonResultPage', () => {
     await screen.findByRole('status');
     expect(screen.getByRole('cell', { name: 'BM_cpu_integer' })).toBeInTheDocument();
   });
+
+  it('renders disclaimer with single "Warning:" prefix when mandatory_disclaimer starts with **Warning:**', async () => {
+    vi.mocked(comparisonsApi.getComparison).mockResolvedValueOnce({
+      ...comparisonFixture,
+      mandatory_disclaimer:
+        '**Warning:** One or more confounding factors were detected.',
+    });
+    render();
+    await screen.findByRole('status');
+
+    const note = screen.getByRole('note');
+    // Should contain exactly one "Warning:" as rendered text, not literal asterisks
+    expect(note.textContent).toMatch(/^Warning: One or more confounding/);
+    expect(note.textContent).not.toContain('**Warning:**');
+  });
+
+  it('renders disclaimer without markdown prefix when mandatory_disclaimer has no **Warning:** prefix', async () => {
+    vi.mocked(comparisonsApi.getComparison).mockResolvedValueOnce({
+      ...comparisonFixture,
+      mandatory_disclaimer: 'Some future disclaimer without markdown prefix.',
+    });
+    render();
+    await screen.findByRole('status');
+
+    const note = screen.getByRole('note');
+    expect(note.textContent).toMatch(/^Warning: Some future disclaimer/);
+  });
+
+  it('renders "no regression" label in overall summary breakdown', async () => {
+    vi.mocked(comparisonsApi.getComparison).mockResolvedValueOnce({
+      ...comparisonFixture,
+      overall_summary: { label: 'No Regression Detected', k1: 0, k2: 0, k3: 0, k4: 3, m: 3 },
+    });
+    render();
+    await screen.findByRole('status');
+
+    expect(screen.getByRole('status')).toHaveTextContent('3 no regression');
+    expect(screen.getByRole('status')).not.toHaveTextContent('no change');
+  });
+
+  describe('summaryLabelClass — CSS class applied to overall summary label', () => {
+    async function renderWithLabel(label: string, counts: { k1?: number; k2?: number; k3?: number; k4?: number; m?: number } = {}) {
+      vi.mocked(comparisonsApi.getComparison).mockResolvedValueOnce({
+        ...comparisonFixture,
+        overall_summary: { label, k1: 0, k2: 0, k3: 0, k4: 0, m: 0, ...counts },
+      });
+      render();
+      // The spinner also has role="status" (aria-label="Loading"), so target the
+      // summary label by its specific aria-label to avoid resolving prematurely.
+      return screen.findByRole('status', { name: /^Overall result:/ });
+    }
+
+    it('"No Regression Detected" gets ok (green) class, not regression (red)', async () => {
+      const el = await renderWithLabel('No Regression Detected', { k4: 5, m: 5 });
+      expect(el).toHaveClass('summary-label-ok');
+      expect(el).not.toHaveClass('summary-label-regression');
+    });
+
+    it('"Regression Detected" gets regression (red) class, not ok (green)', async () => {
+      const el = await renderWithLabel('Regression Detected', { k1: 2, m: 2 });
+      expect(el).toHaveClass('summary-label-regression');
+      expect(el).not.toHaveClass('summary-label-ok');
+    });
+
+    it('"Possible Regression Detected" gets possible (warning) class', async () => {
+      const el = await renderWithLabel('Possible Regression Detected', { k2: 2, m: 2 });
+      expect(el).toHaveClass('summary-label-possible');
+      expect(el).not.toHaveClass('summary-label-regression');
+      expect(el).not.toHaveClass('summary-label-ok');
+    });
+
+    it('"Inconclusive" gets inconclusive (neutral) class', async () => {
+      const el = await renderWithLabel('Inconclusive', { k3: 5, m: 5 });
+      expect(el).toHaveClass('summary-label-inconclusive');
+      expect(el).not.toHaveClass('summary-label-ok');
+      expect(el).not.toHaveClass('summary-label-regression');
+    });
+  });
 });
