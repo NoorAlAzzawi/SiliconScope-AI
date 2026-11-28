@@ -37,6 +37,12 @@ describe('demoApiAdapter — matched routes return fixtures', () => {
     const result = await getComparison(DEMO_COMPARISON_ID);
     expect(result).toEqual(DEMO_COMPARISON);
   });
+
+  it('demo run list items have source_marker: null (renders as Synthetic, not Agent Run)', () => {
+    for (const run of DEMO_RUN_LIST.data) {
+      expect(run.source_marker).toBeNull();
+    }
+  });
 });
 
 describe('demoApiAdapter — fail-closed: unhandled requests throw', () => {
