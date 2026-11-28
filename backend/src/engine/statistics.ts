@@ -109,12 +109,35 @@ export function holmBonferroni(pValues: number[]): number[] {
 
 /**
  * Sample statistics: mean, Bessel-corrected variance, and N.
+ *
+ * Uses the shifted two-pass algorithm (c = xs[0]) to simultaneously guarantee
+ * exact zero variance for identical samples and accurate positive variance for
+ * genuinely nonconstant samples at any sample size or value ordering.
+ *
+ * Identical-sample guarantee: xs[i] − xs[0] = 0 exactly for every i (IEEE 754
+ * guarantees x − x = +0.0 for any finite double), so the shifted sum and all
+ * second-pass deviations are identically zero — no epsilon or clamping needed.
+ *
+ * Nonconstant-sample accuracy: by computing on shifted values xs[i] − c the
+ * second pass operates on numbers whose magnitude equals the spread of the data,
+ * not the absolute measurement scale, eliminating the catastrophic cancellation
+ * that makes the unshifted two-pass algorithm and Welford's algorithm give
+ * incorrect (sometimes zero) variance for samples separated by one or a few ULPs
+ * at large magnitudes (1e12–1e15 ns), regardless of sample size or ordering.
  */
 export function sampleStats(xs: number[]): { mean: number; variance: number; n: number } {
   const n = xs.length;
   if (n === 0) return { mean: 0, variance: 0, n: 0 };
-  const mean = xs.reduce((s, v) => s + v, 0) / n;
+  const c = xs[0];
+  let sum = 0;
+  for (let i = 1; i < n; i++) sum += xs[i] - c;  // xs[0]-c = 0 exactly, skip i=0
+  const mean = c + sum / n;
   if (n < 2) return { mean, variance: 0, n };
-  const variance = xs.reduce((s, v) => s + (v - mean) ** 2, 0) / (n - 1);
-  return { mean, variance, n };
+  const meanShifted = sum / n;
+  let ss = meanShifted * meanShifted;              // i=0: (0 − meanShifted)²
+  for (let i = 1; i < n; i++) {
+    const d = xs[i] - c - meanShifted;
+    ss += d * d;
+  }
+  return { mean, variance: ss / (n - 1), n };
 }
