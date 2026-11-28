@@ -189,6 +189,149 @@ TEST_F(ImporterFixture, RowNegativeRealTimeThrowsStage4) {
     std::filesystem::remove(path);
 }
 
+// ── D-1 / D-2 fix: zero and upper-bound enforcement on normalized value ───────
+
+TEST_F(ImporterFixture, RowZeroRealTimeThrowsStage4) {
+    // D-1: spec domain is (0, 1e15]; zero is excluded.
+    std::string path = tmp_path(".json");
+    write_file(path, R"({
+      "context": {},
+      "benchmarks": [{"name": "BM_x", "real_time": 0.0, "time_unit": "ns"}]
+    })");
+    BenchmarkImporter imp(*db);
+    try {
+        imp.import(path);
+        FAIL() << "expected ImportValidationError for zero real_time";
+    } catch (const ImportValidationError& e) {
+        EXPECT_EQ(e.stage, 4);
+    }
+    std::filesystem::remove(path);
+}
+
+TEST_F(ImporterFixture, RowZeroRealTimeInSecondsThrowsStage4) {
+    // D-1: zero is excluded in every unit.
+    std::string path = tmp_path(".json");
+    write_file(path, R"({
+      "context": {},
+      "benchmarks": [{"name": "BM_x", "real_time": 0.0, "time_unit": "s"}]
+    })");
+    BenchmarkImporter imp(*db);
+    try {
+        imp.import(path);
+        FAIL() << "expected ImportValidationError for zero real_time in seconds";
+    } catch (const ImportValidationError& e) {
+        EXPECT_EQ(e.stage, 4);
+    }
+    std::filesystem::remove(path);
+}
+
+TEST_F(ImporterFixture, RowExceedsMaxNsThrowsStage4) {
+    // D-2: 1e16 ns > 1e15 ns limit.
+    std::string path = tmp_path(".json");
+    write_file(path, R"({
+      "context": {},
+      "benchmarks": [{"name": "BM_x", "real_time": 1e16, "time_unit": "ns"}]
+    })");
+    BenchmarkImporter imp(*db);
+    try {
+        imp.import(path);
+        FAIL() << "expected ImportValidationError for real_time exceeding max ns";
+    } catch (const ImportValidationError& e) {
+        EXPECT_EQ(e.stage, 4);
+    }
+    std::filesystem::remove(path);
+}
+
+TEST_F(ImporterFixture, RowInRangeBeforeConversionExceedsMaxAfterThrowsStage4) {
+    // D-2: 1e10 ms = 1e16 ns, which exceeds the 1e15 ns limit.
+    // The raw value (1e10) is a normal finite double, but the
+    // normalized nanosecond value is not in range.
+    std::string path = tmp_path(".json");
+    write_file(path, R"({
+      "context": {},
+      "benchmarks": [{"name": "BM_x", "real_time": 1e10, "time_unit": "ms"}]
+    })");
+    BenchmarkImporter imp(*db);
+    try {
+        imp.import(path);
+        FAIL() << "expected ImportValidationError for value that overflows after unit conversion";
+    } catch (const ImportValidationError& e) {
+        EXPECT_EQ(e.stage, 4);
+    }
+    std::filesystem::remove(path);
+}
+
+TEST_F(ImporterFixture, RowConversionOverflowToInfinityThrowsStage4) {
+    // D-2: 1e300 s * 1e9 = infinity — conversion overflow must be rejected.
+    std::string path = tmp_path(".json");
+    write_file(path, R"({
+      "context": {},
+      "benchmarks": [{"name": "BM_x", "real_time": 1e300, "time_unit": "s"}]
+    })");
+    BenchmarkImporter imp(*db);
+    try {
+        imp.import(path);
+        FAIL() << "expected ImportValidationError for real_time that overflows to infinity";
+    } catch (const ImportValidationError& e) {
+        EXPECT_EQ(e.stage, 4);
+    }
+    std::filesystem::remove(path);
+}
+
+// ── D-1 / D-2 fix: valid edge cases must still be accepted ───────────────────
+
+TEST_F(ImporterFixture, RowFractionalNsAccepted) {
+    // Sub-nanosecond measurements are legitimate in Google Benchmark.
+    std::string path = tmp_path(".json");
+    write_file(path, R"({
+      "context": {},
+      "benchmarks": [{"name": "BM_x", "real_time": 0.001, "time_unit": "ns"}]
+    })");
+    BenchmarkImporter imp(*db);
+    ASSERT_NO_THROW(imp.import(path))
+        << "sub-nanosecond real_time must be accepted";
+    std::filesystem::remove(path);
+}
+
+TEST_F(ImporterFixture, RowExactlyMaxNsAccepted) {
+    // 1e15 ns is the inclusive upper boundary.
+    std::string path = tmp_path(".json");
+    write_file(path, R"({
+      "context": {},
+      "benchmarks": [{"name": "BM_x", "real_time": 1e15, "time_unit": "ns"}]
+    })");
+    BenchmarkImporter imp(*db);
+    ASSERT_NO_THROW(imp.import(path))
+        << "real_time == 1e15 ns must be accepted (inclusive upper bound)";
+    std::filesystem::remove(path);
+}
+
+TEST_F(ImporterFixture, RowMaxNsViaSecondsConversionAccepted) {
+    // 1e6 s * 1e9 = 1e15 ns — boundary value reachable via unit conversion.
+    std::string path = tmp_path(".json");
+    write_file(path, R"({
+      "context": {},
+      "benchmarks": [{"name": "BM_x", "real_time": 1e6, "time_unit": "s"}]
+    })");
+    BenchmarkImporter imp(*db);
+    ASSERT_NO_THROW(imp.import(path))
+        << "real_time that converts exactly to 1e15 ns must be accepted";
+    std::filesystem::remove(path);
+}
+
+TEST_F(ImporterFixture, RowMicrosecondConversionAccepted) {
+    // 500 us = 500000 ns — a typical benchmark duration.
+    std::string path = tmp_path(".json");
+    write_file(path, R"({
+      "context": {},
+      "benchmarks": [{"name": "BM_x", "real_time": 500.0, "time_unit": "us"}]
+    })");
+    BenchmarkImporter imp(*db);
+    ASSERT_NO_THROW(imp.import(path))
+        << "real_time in microseconds must be accepted when in range";
+    std::filesystem::remove(path);
+}
+
 TEST_F(ImporterFixture, RowNameTooLongThrowsStage4) {
     std::string long_name(1025, 'x');
     std::string json = R"({"context": {}, "benchmarks": [{"name": ")" + long_name +

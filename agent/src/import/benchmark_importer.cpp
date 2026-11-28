@@ -8,6 +8,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <cmath>
 #include <cerrno>
 #include <chrono>
 #include <iostream>
@@ -93,6 +94,8 @@ static std::string utc_now_iso8601() {
     return buf;
 }
 
+static double to_nanoseconds(double val, const std::string& unit);
+
 // Validate a single benchmark row for required fields and value ranges.
 // Throws ImportValidationError(4, ...) on failure.
 static void validate_row(const json& row, int row_idx) {
@@ -117,8 +120,12 @@ static void validate_row(const json& row, int row_idx) {
     if (!row.contains("real_time") || !row["real_time"].is_number())
         err4("missing or non-numeric 'real_time'");
     double rt = row["real_time"].get<double>();
+    if (!std::isfinite(rt))
+        err4("'real_time' is not a finite number");
     if (rt < 0.0)
         err4("'real_time' is negative");
+    if (rt == 0.0)
+        err4("'real_time' is zero; value must be strictly positive");
 
     // time_unit is required.
     if (!row.contains("time_unit") || !row["time_unit"].is_string())
@@ -126,6 +133,15 @@ static void validate_row(const json& row, int row_idx) {
     const std::string tu = row["time_unit"].get<std::string>();
     if (tu != "ns" && tu != "us" && tu != "ms" && tu != "s")
         err4("unknown 'time_unit': " + tu);
+
+    // Validate on the normalized value after unit conversion (spec domain: (0, 1e15] ns).
+    double real_ns = to_nanoseconds(rt, tu);
+    if (!std::isfinite(real_ns))
+        err4("'real_time' is not finite after unit conversion to nanoseconds");
+    if (real_ns <= 0.0)
+        err4("'real_time_ns' underflowed to zero after unit conversion");
+    if (real_ns > 1e15)
+        err4("'real_time_ns' exceeds maximum (1e15 ns) after unit conversion");
 }
 
 // Classify a row as "iteration" (raw), "aggregate", or "unsupported".

@@ -162,6 +162,23 @@ runsRouter.post('/', requireAgentAuth, async (req: Request, res: Response): Prom
         'measurements must have raw_rows and aggregate_rows arrays');
       return;
     }
+    // Per-element raw_rows validation: each element must be a non-null object
+    // with real_time_ns as a finite number in the spec domain (0, 1e15].
+    const rawRows = m.raw_rows as unknown[];
+    for (let rowIdx = 0; rowIdx < rawRows.length; rowIdx++) {
+      const row = rawRows[rowIdx];
+      if (typeof row !== 'object' || row === null || Array.isArray(row)) {
+        errorResponse(res, 400, 'INVALID_MEASUREMENT',
+          `raw_rows[${rowIdx}] is not a valid object`);
+        return;
+      }
+      const rtn = (row as Record<string, unknown>).real_time_ns;
+      if (typeof rtn !== 'number' || !Number.isFinite(rtn) || rtn <= 0 || rtn > 1e15) {
+        errorResponse(res, 400, 'INVALID_MEASUREMENT',
+          `raw_rows[${rowIdx}].real_time_ns must be a finite number in (0, 1e15]`);
+        return;
+      }
+    }
   }
 
   // Step 7: Backend independently recomputes fingerprint.

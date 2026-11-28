@@ -304,6 +304,237 @@ describe('POST /api/v1/runs', () => {
   });
 });
 
+// ── D-3 fix: per-element raw_rows validation ──────────────────────────────────
+
+function bodyWithRawRows(rows: unknown[]): Record<string, unknown> {
+  return validBody({
+    benchmarks: [{
+      ...VALID_CASE,
+      measurements: { raw_rows: rows, aggregate_rows: [] },
+    }],
+  });
+}
+
+describe('POST /api/v1/runs — per-element raw_rows validation (D-3)', () => {
+  // ── Invalid row shapes ──────────────────────────────────────────────────────
+
+  it('400 when a raw_rows element is null', async () => {
+    const body = bodyWithRawRows([null]);
+    const res = await request(app)
+      .post('/api/v1/runs')
+      .set('Authorization', 'Bearer test-key')
+      .send(body);
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('INVALID_MEASUREMENT');
+  });
+
+  it('400 when a raw_rows element is an array', async () => {
+    const body = bodyWithRawRows([[100]]);
+    const res = await request(app)
+      .post('/api/v1/runs')
+      .set('Authorization', 'Bearer test-key')
+      .send(body);
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('INVALID_MEASUREMENT');
+  });
+
+  it('400 when a raw_rows element is a string', async () => {
+    const body = bodyWithRawRows(['not an object']);
+    const res = await request(app)
+      .post('/api/v1/runs')
+      .set('Authorization', 'Bearer test-key')
+      .send(body);
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('INVALID_MEASUREMENT');
+  });
+
+  it('400 when a raw_rows element is a number', async () => {
+    const body = bodyWithRawRows([42]);
+    const res = await request(app)
+      .post('/api/v1/runs')
+      .set('Authorization', 'Bearer test-key')
+      .send(body);
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('INVALID_MEASUREMENT');
+  });
+
+  it('400 when a raw_rows element is a boolean', async () => {
+    const body = bodyWithRawRows([true]);
+    const res = await request(app)
+      .post('/api/v1/runs')
+      .set('Authorization', 'Bearer test-key')
+      .send(body);
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('INVALID_MEASUREMENT');
+  });
+
+  // ── Missing or null real_time_ns ────────────────────────────────────────────
+
+  it('400 when real_time_ns is missing', async () => {
+    const body = bodyWithRawRows([{ cpu_time_ns: 100 }]);
+    const res = await request(app)
+      .post('/api/v1/runs')
+      .set('Authorization', 'Bearer test-key')
+      .send(body);
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('INVALID_MEASUREMENT');
+  });
+
+  it('400 when real_time_ns is null', async () => {
+    const body = bodyWithRawRows([{ real_time_ns: null }]);
+    const res = await request(app)
+      .post('/api/v1/runs')
+      .set('Authorization', 'Bearer test-key')
+      .send(body);
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('INVALID_MEASUREMENT');
+  });
+
+  // ── Non-numeric types for real_time_ns ──────────────────────────────────────
+
+  it('400 when real_time_ns is a numeric string', async () => {
+    const body = bodyWithRawRows([{ real_time_ns: '1000' }]);
+    const res = await request(app)
+      .post('/api/v1/runs')
+      .set('Authorization', 'Bearer test-key')
+      .send(body);
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('INVALID_MEASUREMENT');
+  });
+
+  it('400 when real_time_ns is a non-numeric string', async () => {
+    const body = bodyWithRawRows([{ real_time_ns: 'fast' }]);
+    const res = await request(app)
+      .post('/api/v1/runs')
+      .set('Authorization', 'Bearer test-key')
+      .send(body);
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('INVALID_MEASUREMENT');
+  });
+
+  it('400 when real_time_ns is a boolean', async () => {
+    const body = bodyWithRawRows([{ real_time_ns: true }]);
+    const res = await request(app)
+      .post('/api/v1/runs')
+      .set('Authorization', 'Bearer test-key')
+      .send(body);
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('INVALID_MEASUREMENT');
+  });
+
+  // ── Out-of-range numeric values ─────────────────────────────────────────────
+
+  it('400 when real_time_ns is zero', async () => {
+    const body = bodyWithRawRows([{ real_time_ns: 0 }]);
+    const res = await request(app)
+      .post('/api/v1/runs')
+      .set('Authorization', 'Bearer test-key')
+      .send(body);
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('INVALID_MEASUREMENT');
+  });
+
+  it('400 when real_time_ns is negative', async () => {
+    const body = bodyWithRawRows([{ real_time_ns: -500 }]);
+    const res = await request(app)
+      .post('/api/v1/runs')
+      .set('Authorization', 'Bearer test-key')
+      .send(body);
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('INVALID_MEASUREMENT');
+  });
+
+  it('400 when real_time_ns exceeds 1e15', async () => {
+    const body = bodyWithRawRows([{ real_time_ns: 1e15 + 1 }]);
+    const res = await request(app)
+      .post('/api/v1/runs')
+      .set('Authorization', 'Bearer test-key')
+      .send(body);
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('INVALID_MEASUREMENT');
+  });
+
+  // ── Non-finite values ───────────────────────────────────────────────────────
+
+  it('400 when real_time_ns is Infinity (via JSON numeric overflow 1e999)', async () => {
+    // JSON.parse('1e999') yields Infinity in JavaScript (IEEE 754 overflow).
+    // Number.isFinite(Infinity) === false, so this must be rejected.
+    const base = bodyWithRawRows([{ real_time_ns: 1 }]);
+    const rawJson = JSON.stringify(base).replace('"real_time_ns":1}', '"real_time_ns":1e999}');
+    const res = await request(app)
+      .post('/api/v1/runs')
+      .set('Authorization', 'Bearer test-key')
+      .set('Content-Type', 'application/json')
+      .send(rawJson);
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('INVALID_MEASUREMENT');
+  });
+
+  // ── Boundary and valid values ───────────────────────────────────────────────
+
+  it('201 when real_time_ns is exactly 1e15 (inclusive upper bound)', async () => {
+    const body = bodyWithRawRows([{ real_time_ns: 1e15 }]);
+    const res = await request(app)
+      .post('/api/v1/runs')
+      .set('Authorization', 'Bearer test-key')
+      .send(body);
+    expect(res.status).toBe(201);
+  });
+
+  it('201 when real_time_ns is a positive fraction below 1 ns', async () => {
+    // Sub-nanosecond measurements must be accepted (spec domain is (0, 1e15]).
+    const body = bodyWithRawRows([{ real_time_ns: 0.001 }]);
+    const res = await request(app)
+      .post('/api/v1/runs')
+      .set('Authorization', 'Bearer test-key')
+      .send(body);
+    expect(res.status).toBe(201);
+  });
+
+  it('201 for a valid multi-row batch', async () => {
+    const body = bodyWithRawRows([
+      { real_time_ns: 1000 },
+      { real_time_ns: 1050 },
+      { real_time_ns: 1e15 },
+      { real_time_ns: 0.5 },
+    ]);
+    const res = await request(app)
+      .post('/api/v1/runs')
+      .set('Authorization', 'Bearer test-key')
+      .send(body);
+    expect(res.status).toBe(201);
+  });
+
+  // ── Invalid row in multi-element batch, error reports index ─────────────────
+
+  it('400 for second-row invalid, error message includes row index', async () => {
+    const body = bodyWithRawRows([
+      { real_time_ns: 1000 },
+      { real_time_ns: 0 },     // invalid: zero at index 1
+    ]);
+    const res = await request(app)
+      .post('/api/v1/runs')
+      .set('Authorization', 'Bearer test-key')
+      .send(body);
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('INVALID_MEASUREMENT');
+    expect(res.body.error.message).toContain('[1]');
+  });
+
+  // ── Rejected requests must not persist data ─────────────────────────────────
+
+  it('invalid raw_rows request does not persist any session', async () => {
+    const body = bodyWithRawRows([{ real_time_ns: -1 }]);
+    const res = await request(app)
+      .post('/api/v1/runs')
+      .set('Authorization', 'Bearer test-key')
+      .send(body);
+    expect(res.status).toBe(400);
+    // sessionStore is populated by the INSERT mock; it must remain empty.
+    expect(Object.keys(sessionStore)).toHaveLength(0);
+  });
+});
+
 describe('GET /api/v1/runs', () => {
   it('returns empty array when no sessions', async () => {
     const res = await request(app)
