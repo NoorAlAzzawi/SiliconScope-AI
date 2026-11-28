@@ -11,6 +11,12 @@ import { logger } from './middleware/logger';
 
 const app = express();
 
+// Disable proxy trust: req.ip resolves to req.socket.remoteAddress only.
+// X-Forwarded-For values supplied by any client are ignored when computing req.ip.
+// Enabling trust proxy requires a verified reverse-proxy topology where the proxy
+// strips and re-writes the XFF header; do not enable it without that validation.
+app.set('trust proxy', false);
+
 app.use(securityHeaders);
 app.use(generalRateLimit);
 

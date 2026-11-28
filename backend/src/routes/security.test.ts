@@ -10,6 +10,8 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import { EventEmitter } from 'events';
+import express from 'express';
+import { createRateLimit } from '../middleware/rateLimit';
 
 // ── Mock bcrypt (hoisted before any import that loads bcryptjs) ───────────────
 jest.mock('bcryptjs', () => ({
@@ -190,22 +192,46 @@ describe('ST-10 — Oversized run submission body → 413', () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Application configuration — trust proxy disabled
+//
+// Verifies that the production app instance explicitly sets trust proxy to
+// false, ensuring req.ip resolves to req.socket.remoteAddress and cannot be
+// spoofed by a client-supplied X-Forwarded-For header.
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('Application configuration — trust proxy disabled', () => {
+  it('production app has trust proxy set to false', () => {
+    expect(app.get('trust proxy')).toBe(false);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
 // ST-11 — Rate limiting: 101st request returns 429
 //
 // SSCOPE_DISABLE_RATE_LIMIT is NOT set in this file.
 //
-// Strategy: spy on Date.now() with small fake timestamps (0–10,000 ms) so all
-// 101 requests fall within the 60 s window. After the spy is restored, real
-// Date.now() (~1.76×10¹² ms) makes those timestamps appear far outside any
-// 60 s window, leaving the rate-limiter store clean for subsequent tests.
+// Strategy: use a fresh isolated Express app with its own createRateLimit
+// instance so the in-memory store is empty at the start of this test and
+// cannot interfere with other tests in this file.
 //
-// A unique X-Forwarded-For value isolates ST-11's IP slot from every other
-// test in this file (which use the loopback address).
+// Date.now() is spied on with small fake timestamps (0–10,000 ms) so all
+// 101 requests fall within the 60 s window.  After the spy is restored, real
+// Date.now() (~1.76×10¹² ms) places those fake timestamps far outside any
+// 60 s window, leaving the isolated store irrelevant.
+//
+// All requests arrive via supertest's loopback connection; req.ip resolves to
+// req.socket.remoteAddress (the loopback address) because trust proxy = false.
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('ST-11 — Rate limiting: 101st request returns 429', () => {
   it('first 100 requests → 200; 101st → 429', async () => {
-    const ST11_IP = '10.0.0.11'; // unique IP — no other test uses this address
+    // Fresh rate-limiter with its own isolated in-memory store.
+    const freshRateLimit = createRateLimit(100, 60_000);
+    const testApp = express();
+    testApp.set('trust proxy', false);
+    testApp.use(freshRateLimit);
+    testApp.get('/health', (_req, res) => res.json({ status: 'ok' }));
+
     let fakeNow = 0;
     const dateSpy = jest.spyOn(Date, 'now').mockImplementation(() => fakeNow);
 
@@ -213,9 +239,7 @@ describe('ST-11 — Rate limiting: 101st request returns 429', () => {
       // Requests 1–100: spaced 100 ms apart, all within the 60,000 ms window.
       for (let i = 0; i < 100; i++) {
         fakeNow = i * 100; // 0, 100, 200, ..., 9,900 ms
-        const res = await request(app)
-          .get('/health')
-          .set('X-Forwarded-For', ST11_IP);
+        const res = await request(testApp).get('/health');
         expect(res.status).toBe(200);
       }
 
@@ -223,11 +247,80 @@ describe('ST-11 — Rate limiting: 101st request returns 429', () => {
       // All 100 prior timestamps (0–9,900 ms) satisfy t > (10,000 − 60,000),
       // so timestamps.length === 100 >= maxRequests (100) → 429.
       fakeNow = 100 * 100; // 10,000 ms
-      const last = await request(app)
-        .get('/health')
-        .set('X-Forwarded-For', ST11_IP);
+      const last = await request(testApp).get('/health');
 
       expect(last.status).toBe(429);
+    } finally {
+      dateSpy.mockRestore();
+    }
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ST-26 — X-Forwarded-For does not bypass rate limiting
+//
+// With trust proxy = false (set in app.ts), Express resolves req.ip to
+// req.socket.remoteAddress only.  Client-supplied X-Forwarded-For values are
+// ignored when computing the rate-limit identity.
+//
+// Each sub-test uses a fresh createRateLimit instance with its own store to
+// avoid cross-test state.  A limit of 2 makes the effect observable in 3
+// requests without sending 100.
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('ST-26 — X-Forwarded-For does not bypass rate limiting', () => {
+  it('varying X-Forwarded-For values do not create new rate-limit buckets', async () => {
+    const freshRateLimit = createRateLimit(2, 60_000);
+    const testApp = express();
+    testApp.set('trust proxy', false);
+    testApp.use(freshRateLimit);
+    testApp.get('/health', (_req, res) => res.json({ status: 'ok' }));
+
+    let fakeNow = 0;
+    const dateSpy = jest.spyOn(Date, 'now').mockImplementation(() => fakeNow);
+
+    try {
+      fakeNow = 0;
+      const r1 = await request(testApp).get('/health').set('X-Forwarded-For', '1.2.3.4');
+      expect(r1.status).toBe(200);
+
+      fakeNow = 100;
+      const r2 = await request(testApp).get('/health').set('X-Forwarded-For', '5.6.7.8');
+      expect(r2.status).toBe(200);
+
+      // Third request: different spoofed IP — 429 because the limiter uses
+      // the socket address (loopback), not the X-Forwarded-For value.
+      fakeNow = 200;
+      const r3 = await request(testApp).get('/health').set('X-Forwarded-For', '9.10.11.12');
+      expect(r3.status).toBe(429);
+    } finally {
+      dateSpy.mockRestore();
+    }
+  });
+
+  it('no-header request and spoofed-header requests accumulate in the same bucket', async () => {
+    const freshRateLimit = createRateLimit(2, 60_000);
+    const testApp = express();
+    testApp.set('trust proxy', false);
+    testApp.use(freshRateLimit);
+    testApp.get('/health', (_req, res) => res.json({ status: 'ok' }));
+
+    let fakeNow = 0;
+    const dateSpy = jest.spyOn(Date, 'now').mockImplementation(() => fakeNow);
+
+    try {
+      fakeNow = 0;
+      const r1 = await request(testApp).get('/health');  // no X-Forwarded-For
+      expect(r1.status).toBe(200);
+
+      fakeNow = 100;
+      const r2 = await request(testApp).get('/health').set('X-Forwarded-For', '10.0.0.1');
+      expect(r2.status).toBe(200);
+
+      // Both requests counted against the same socket-address bucket.
+      fakeNow = 200;
+      const r3 = await request(testApp).get('/health').set('X-Forwarded-For', '10.0.0.2');
+      expect(r3.status).toBe(429);
     } finally {
       dateSpy.mockRestore();
     }

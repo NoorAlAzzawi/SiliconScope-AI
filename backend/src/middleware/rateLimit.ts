@@ -8,9 +8,10 @@ export function createRateLimit(maxRequests: number, windowMs: number) {
   const store = new Map<string, number[]>();
   return function rateLimit(req: Request, res: Response, next: NextFunction): void {
     if (process.env.SSCOPE_DISABLE_RATE_LIMIT === 'true') { next(); return; }
-    const ip = (req.headers['x-forwarded-for'] as string)?.split(',')[0].trim()
-               ?? req.socket.remoteAddress
-               ?? 'unknown';
+    // req.ip respects the app's trust proxy setting.
+    // With trust proxy = false (set in app.ts), req.ip === req.socket.remoteAddress.
+    // Client-supplied X-Forwarded-For values are not used.
+    const ip = req.ip ?? req.socket.remoteAddress ?? 'unknown';
     const now = Date.now();
     const windowStart = now - windowMs;
     const timestamps = (store.get(ip) ?? []).filter(t => t > windowStart);
