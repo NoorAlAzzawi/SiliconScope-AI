@@ -205,7 +205,7 @@ export const DEMO_COMPARISON: ComparisonResult = {
   rule_based_explanation:
     'BM_cpu_integer: regression detected (+14.9%; baseline 125.000 ms vs. candidate 143.625 ms, ' +
     "Welch's t=8.40, Holm–Bonferroni-adjusted p=0.0003). " +
-    'BM_memory_bandwidth: no significant change detected (−7.8%; baseline 250.000 ms vs. candidate 230.500 ms, ' +
+    'BM_memory_bandwidth: no regression detected (−7.8%; baseline 250.000 ms vs. candidate 230.500 ms, ' +
     'improvement, Holm–Bonferroni-adjusted p=0.0003). ' +
     'BM_cache_access: inconclusive (+3.5%; Holm–Bonferroni-adjusted p=0.08 ≥ 0.05). ' +
     'High variance (CV 8.4% / 9.1%) reduces detection sensitivity.',
