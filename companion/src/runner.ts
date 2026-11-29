@@ -1,6 +1,6 @@
 import { spawn } from 'child_process';
 import { createInterface } from 'readline';
-import { v4 as uuidv4 } from 'uuid';
+import { randomUUID } from 'crypto';
 import {
   getActiveJobId,
   setActiveJobId,
@@ -65,7 +65,7 @@ export function startRun(
     return { code: 'run_in_progress', activeJobId: existing };
   }
 
-  const jobId = uuidv4();
+  const jobId = randomUUID();
 
   // Fixed command: binary + 'run' + optional --db override.
   // No request fields are ever interpolated here.

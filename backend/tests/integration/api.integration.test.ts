@@ -70,7 +70,7 @@ import request from 'supertest';
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import { Pool } from 'pg';
-import { v4 as uuidv4 } from 'uuid';
+import { randomUUID } from 'crypto';
 import { canonicalize } from 'json-canonicalize';
 
 import app from '../../src/app';
@@ -259,7 +259,7 @@ describe('SiliconScope API — integration', () => {
     const setupToken = crypto.randomBytes(24).toString('base64url');
     // Use cost 4 for speed in tests; bcrypt.compare reads cost from the hash.
     const tokenHash = await bcrypt.hash(setupToken, 4);
-    deviceId = uuidv4();
+    deviceId = randomUUID();
     initRegistration(tokenHash);
 
     const res = await request(app)
@@ -300,7 +300,7 @@ describe('SiliconScope API — integration', () => {
   // ── 4. Submit a run ──────────────────────────────────────────────────────────
 
   it('4. POST /api/v1/runs — 201 with valid payload and correct fingerprint', async () => {
-    sessionAId = uuidv4();
+    sessionAId = randomUUID();
     const body = makeRunBody(sessionAId, 1_000_000);
 
     const res = await request(app)
@@ -350,7 +350,7 @@ describe('SiliconScope API — integration', () => {
   // ── 7. Submit second run (candidate — 5 % slower) ────────────────────────────
 
   it('7. POST /api/v1/runs — 201 second run (candidate) accepted', async () => {
-    sessionBId = uuidv4();
+    sessionBId = randomUUID();
     // 5 % regression: 1_000_000 → 1_050_000 ns.
     const body = makeRunBody(sessionBId, 1_050_000);
 

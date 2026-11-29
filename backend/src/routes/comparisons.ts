@@ -1,5 +1,5 @@
 import { Router, Request, Response } from 'express';
-import { v4 as uuidv4 } from 'uuid';
+import { randomUUID } from 'crypto';
 import { requireAnyAuth, dbPool } from '../middleware/auth';
 import { runComparison, MetricInput } from '../engine/comparison';
 import { generateExplanation } from '../engine/explanation';
@@ -296,7 +296,7 @@ comparisonsRouter.post('/', requireAnyAuth, async (req: Request, res: Response):
     output: comparisonOutput,
   });
 
-  const comparisonId = uuidv4();
+  const comparisonId = randomUUID();
   const computedAt = new Date().toISOString();
 
   // Build flat response body per API_CONTRACTS.md §4.6.

@@ -70,7 +70,7 @@ import request from 'supertest';
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import { Pool, PoolClient } from 'pg';
-import { v4 as uuidv4 } from 'uuid';
+import { randomUUID } from 'crypto';
 import { canonicalize } from 'json-canonicalize';
 
 import app from '../src/app';
@@ -626,7 +626,7 @@ sec2('SEC-2: Pre-migration registration under sscope_app', () => {
     async () => {
       const setupToken = crypto.randomBytes(24).toString('base64url');
       const tokenHash  = await bcrypt.hash(setupToken, 4);
-      deviceId = uuidv4();
+      deviceId = randomUUID();
       initRegistration(tokenHash);
 
       const res = await request(app)
@@ -660,7 +660,7 @@ sec2('SEC-2: Post-migration registration and auth under sscope_app', () => {
     async () => {
       const setupToken = crypto.randomBytes(24).toString('base64url');
       const tokenHash  = await bcrypt.hash(setupToken, 4);
-      deviceId = uuidv4();
+      deviceId = randomUUID();
       initRegistration(tokenHash);
 
       const res = await request(app)
@@ -759,7 +759,7 @@ sec2('SEC-2: Core application workflows under sscope_app', () => {
   itPost(
     'V7: POST /api/v1/runs — run ingestion succeeds (201)',
     async () => {
-      sessionAId = uuidv4();
+      sessionAId = randomUUID();
       const body = makeRunBody(sessionAId, 125_000_000);
       const res  = await request(app)
         .post('/api/v1/runs')
@@ -789,7 +789,7 @@ sec2('SEC-2: Core application workflows under sscope_app', () => {
   itPost(
     'V9: POST /api/v1/runs — second run ingestion succeeds (201)',
     async () => {
-      sessionBId = uuidv4();
+      sessionBId = randomUUID();
       const body = makeRunBody(sessionBId, 143_000_000);
       const res  = await request(app)
         .post('/api/v1/runs')

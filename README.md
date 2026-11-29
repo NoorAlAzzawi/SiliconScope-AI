@@ -110,7 +110,7 @@ Two pre-configured benchmark sessions are included:
 | Component | Technology |
 |-----------|-----------|
 | **Agent** | C++20, CMake ≥ 3.21, SQLite 3 (WAL mode, amalgamation), libcurl, Security.framework (macOS Keychain), nlohmann/json (single-header), Ryu d2s (double→string) |
-| **Backend** | Node.js 20, Express 4.18, TypeScript 5.2, PostgreSQL 16, pino 9.5 (structured logging), bcryptjs, json-canonicalize (RFC 8785 JCS), uuid |
+| **Backend** | Node.js 20, Express 4.18, TypeScript 5.2, PostgreSQL 16, pino 9.5 (structured logging), bcryptjs, json-canonicalize (RFC 8785 JCS) |
 | **Local Companion** | Node.js 20, TypeScript 5.2, Express 4.18 (loopback-only), SSE for live job streaming, shared-secret authentication |
 | **Dashboard** | React 19, React Router 7, Vite 8, TypeScript 7.0, Axios, oxlint |
 | **Testing** | GoogleTest + ctest (C++), Jest 29 + Supertest (backend), Vitest 5.1 + React Testing Library 16.3 (dashboard components), Playwright 1.65 (E2E) |

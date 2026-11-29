@@ -1,6 +1,5 @@
 import { Router, Request, Response } from 'express';
 import crypto from 'crypto';
-import { v4 as uuidv4 } from 'uuid';
 import { canonicalize } from 'json-canonicalize';
 import { requireAgentAuth, requireAnyAuth, dbPool } from '../middleware/auth';
 import { logger } from '../middleware/logger';
@@ -223,7 +222,7 @@ runsRouter.post('/', requireAgentAuth, async (req: Request, res: Response): Prom
     );
 
     for (const c of cases) {
-      const caseId = uuidv4();
+      const caseId = crypto.randomUUID();
       await dbPool.query(
         `INSERT INTO benchmark_cases
            (case_id, session_id, project_name, canonical_name, data_type, measurements)
