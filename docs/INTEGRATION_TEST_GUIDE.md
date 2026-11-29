@@ -22,27 +22,28 @@ cd agent/build
 ctest --output-on-failure
 ```
 
-### Results (last run: 2026-11-05)
+### Results (last run: 2026-11-29)
 
-All 13 tests pass:
+All 14 tests pass:
 
 | # | Suite | Status | Time |
 |---|-------|--------|------|
-| 1 | `test_credentials` | PASS | 0.01 s |
-| 2 | `test_fingerprint` | PASS | 0.01 s |
-| 3 | `test_importer` | PASS | 0.08 s |
-| 4 | `test_db` | PASS | 0.03 s |
-| 5 | `test_platform` | PASS | 0.00 s |
-| 6 | `test_workloads` | PASS | 4.78 s |
-| 7 | `test_statistics` | PASS | 0.01 s |
-| 8 | `test_sync_client` | PASS | 0.02 s |
-| 9 | `test_security` | PASS | 0.35 s |
-| 10 | `test_pending_flush` | PASS | 0.02 s |
-| 11 | `test_run_persistence` | PASS | 10.05 s |
-| 12 | `st_sscope_run_stores_session` | PASS | 2.61 s |
+| 1 | `test_credentials` | PASS | — |
+| 2 | `test_fingerprint` | PASS | — |
+| 3 | `test_importer` | PASS | — |
+| 4 | `test_db` | PASS | — |
+| 5 | `test_platform` | PASS | — |
+| 6 | `test_workloads` | PASS | — |
+| 7 | `test_statistics` | PASS | 0.18 s |
+| 8 | `test_sync_client` | PASS | 0.15 s |
+| 9 | `test_security` | PASS | 0.53 s |
+| 10 | `test_pending_flush` | PASS | 0.21 s |
+| 11 | `test_run_persistence` | PASS | 10.20 s |
+| 12 | `st_sscope_run_stores_session` | PASS | 2.13 s |
 | 13 | `st_offline_no_keychain_regression` | PASS | 0.01 s |
+| 14 | `st_sscope_env_creds_no_keychain` | PASS | 5.03 s |
 
-**100% tests passed** (13/13). Total time: 17.99 s.
+**100% tests passed** (14/14). Total time: 22.86 s.
 
 ### What the C++ tests cover
 
@@ -59,6 +60,7 @@ All 13 tests pass:
 - **test_run_persistence** — Run data persistence to local SQLite
 - **st_sscope_run_stores_session** — System test: `sscope run` stores a session in local SQLite
 - **st_offline_no_keychain_regression** — System test: offline mode does not trigger Keychain access
+- **st_sscope_env_creds_no_keychain** — System test: environment-variable credentials path works without Keychain access
 
 ### What the C++ tests do NOT cover
 
@@ -72,7 +74,7 @@ All 13 tests pass:
 
 ### Prerequisites
 
-1. A dedicated, disposable PostgreSQL test database with schema applied (all three migrations).
+1. A dedicated, disposable PostgreSQL test database with schema applied (all four migrations).
    The database name must end in `_test`. **Recommended: a disposable Docker PostgreSQL container**, so the test database is isolated from all host PostgreSQL data.
 
 **Docker setup (recommended):**
@@ -93,6 +95,8 @@ docker exec -i sscope-pg-test psql -U postgres -d sscope_test -v ON_ERROR_STOP=1
   < backend/migrations/001_initial_schema.sql
 docker exec -i sscope-pg-test psql -U postgres -d sscope_test -v ON_ERROR_STOP=1 \
   < backend/migrations/002_protect_content_fingerprint.sql
+docker exec -i sscope-pg-test psql -U postgres -d sscope_test -v ON_ERROR_STOP=1 \
+  < backend/migrations/003_grant_device_name_update.sql
 ```
 
 **Local PostgreSQL alternative:**
@@ -102,6 +106,7 @@ psql postgres -c "CREATE DATABASE sscope_test;"
 psql sscope_test -f backend/migrations/000_create_roles.sql
 psql sscope_test -f backend/migrations/001_initial_schema.sql
 psql sscope_test -f backend/migrations/002_protect_content_fingerprint.sql
+psql sscope_test -f backend/migrations/003_grant_device_name_update.sql
 psql sscope_test -c "GRANT ALL ON ALL TABLES IN SCHEMA public TO $(whoami);"
 psql sscope_test -c "GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO $(whoami);"
 ```

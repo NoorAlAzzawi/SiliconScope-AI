@@ -257,16 +257,19 @@ The build links sqlite3 and ryu from the vendored sources in `agent/third_party/
 
 ### 2. Set up PostgreSQL
 
-Create the database and apply the three migrations in order:
+Create the database and apply the four migrations in order:
 
 ```bash
 createdb sscope
 psql sscope -f backend/migrations/000_create_roles.sql
 psql sscope -f backend/migrations/001_initial_schema.sql
 psql sscope -f backend/migrations/002_protect_content_fingerprint.sql
+psql sscope -f backend/migrations/003_grant_device_name_update.sql
 ```
 
 > **Note**: `000_create_roles.sql` creates the `sscope_migrations` and `sscope_app` roles at the **PostgreSQL cluster level** (they are shared across all databases on the instance). The script uses `IF NOT EXISTS` guards and is safe to rerun. Running it requires a PostgreSQL superuser account.
+
+> **Migration 003**: `003_grant_device_name_update.sql` grants column-level `UPDATE (device_name)` on the `devices` table to `sscope_app`. PostgreSQL checks `UPDATE` privileges on every column named in an `ON CONFLICT DO UPDATE SET` clause at query-plan time, regardless of whether a conflict occurs at runtime. Without this grant, `sscope_app` cannot register any device — even on first registration — because the registration query names `device_name` in the `DO UPDATE SET` clause. After this migration, re-registration correctly persists the updated device name.
 
 Both roles are created without passwords. Set a password for the application role before configuring `DATABASE_URL` in the next step:
 
@@ -371,6 +374,20 @@ cd dashboard && npm run dev
 
 Navigate to `http://localhost:5173` and log in with the password whose hash you set in step 3.
 
+#### Demo mode (no backend required)
+
+To explore the dashboard using synthetic sample data without a running backend:
+
+```bash
+cd dashboard && npm run build:demo   # builds to dist-demo/ with the GitHub Pages base path
+```
+
+The demo build is served at `/SiliconScope-AI/` — suitable for local preview with any static server and identical to the GitHub Pages deployment. The `dashboard/.env.demo` file (tracked in the repository) supplies `VITE_DEMO_MODE=true` automatically; no manual environment setup is required. To run the demo Playwright E2E suite:
+
+```bash
+cd dashboard && npm run test:e2e:demo
+```
+
 ### Quick start (all services)
 
 `scripts/dev.sh` starts all three services (backend, companion, dashboard) in a single terminal with colour-prefixed output:
@@ -406,9 +423,9 @@ ctest --output-on-failure
 cd backend && npm test
 ```
 
-**164 tests pass; 8 are skipped** across 9 test suites. The skipped tests require a live PostgreSQL instance, a running backend process, or manual Keychain interaction — all have documented `test.skip` annotations. No database is required to run `npm test`.
+**248 tests pass; 18 are skipped** across 10 test suites. The skipped tests require a live PostgreSQL instance, a running backend process, or manual Keychain interaction — all have documented `test.skip` annotations. No database is required to run `npm test`.
 
-Suites: comparison engine (mean fields, CV fields, guard conditions, Holm–Bonferroni), explanation generator (label correctness, mean formatting), route handlers (fingerprint verification, pagination, CV mapping, confounding factor display, `source_marker` passthrough), companion proxy routes, statistics, and utilities.
+Suites: comparison engine (mean fields, CV fields, guard conditions, Holm–Bonferroni), explanation generator (label correctness, mean formatting), route handlers (fingerprint verification, pagination, CV mapping, confounding factor display, `source_marker` passthrough), companion proxy routes, statistics, utilities, security invariants, and SEC-2 connection-target validation (mocked — no database required).
 
 ### Dashboard unit and structural tests (Vitest + React Testing Library)
 
@@ -416,7 +433,7 @@ Suites: comparison engine (mean fields, CV fields, guard conditions, Holm–Bonf
 cd dashboard && npm test
 ```
 
-**153 tests pass** across 13 test files:
+**154 tests pass** across 13 test files:
 
 | File | Tests | Coverage |
 |------|-------|----------|
@@ -438,15 +455,18 @@ The demo test files (`demoApiAdapter.test.ts`, `demoIsolation.test.tsx`) use `vi
 
 ### Dashboard E2E tests (Playwright)
 
-#### Production smoke suite
+#### Production smoke and companion suite
 
 ```bash
 cd dashboard && npm run test:e2e
 ```
 
-**7 smoke tests**, all passing. The Playwright config (`playwright.config.ts`) starts an isolated Vite dev server on port **5178** and intercepts all API calls via `page.route()` — **no live backend or database is required**. Mocked endpoints: `/dashboard/login`, `/dashboard/logout`, `/api/v1/runs`, `/api/v1/runs/:id`, `/api/v1/comparisons`, `/api/v1/comparisons/:id`.
+**16 tests**, all passing. The Playwright config (`playwright.config.ts`) starts an isolated Vite dev server on port **5178** and intercepts all API calls via `page.route()` — **no live backend or database is required**. Mocked endpoints: `/dashboard/login`, `/dashboard/logout`, `/api/v1/runs`, `/api/v1/runs/:id`, `/api/v1/comparisons`, `/api/v1/comparisons/:id`.
 
-Tests cover: unauthenticated redirect to `/login`, login form submission, run history rendering, run detail navigation, two-run selection and comparison trigger, comparison result page (summary label, per-metric table, export button), and logout with subsequent re-authentication check.
+The suite comprises two spec files:
+
+- **7 smoke tests** (`smoke.spec.ts`): unauthenticated redirect to `/login`, login form submission, run history rendering, run detail navigation, two-run selection and comparison trigger, comparison result page (summary label, per-metric table, export button), and logout with subsequent re-authentication check.
+- **9 companion RunButton tests** (`companion.spec.ts`): Run Benchmarks button visibility, RunLog panel state machine (running → sync_pending → synced → cancelled), companion-unavailable error state, dismiss behaviour, and sync_pending UI.
 
 #### Demo E2E suite
 
@@ -454,7 +474,7 @@ Tests cover: unauthenticated redirect to `/login`, login form submission, run hi
 cd dashboard && npm run test:e2e:demo
 ```
 
-**10 E2E tests**, all passing. The Playwright demo config (`playwright.demo.config.ts`) starts a Vite dev server on port **5180** in `--mode demo` with `VITE_DEMO_MODE=true`. No backend, database, or login is required — the fail-closed axios adapter intercepts all API calls in-process.
+**11 E2E tests**, all passing. The Playwright demo config (`playwright.demo.config.ts`) starts a Vite dev server on port **5180** in `--mode demo`. The tracked `dashboard/.env.demo` file supplies `VITE_DEMO_MODE=true` automatically — no manual environment variable is required from a clean clone. No backend, database, or login is required; the fail-closed axios adapter intercepts all API calls in-process.
 
 Tests cover: run list with demo data and banner, run detail for baseline and candidate sessions, compare page, comparison result (regression badge, high-CV caveat), network-request guard (confirms no `/api/` or `/dashboard/` requests reach the browser network layer), demo banner visibility across all pages, CTA visibility and absence, and full user journey from home → run detail → back → CTA → comparison result.
 
@@ -475,6 +495,8 @@ docker exec -i sscope-pg-test psql -U postgres -d sscope_test -v ON_ERROR_STOP=1
   < backend/migrations/001_initial_schema.sql
 docker exec -i sscope-pg-test psql -U postgres -d sscope_test -v ON_ERROR_STOP=1 \
   < backend/migrations/002_protect_content_fingerprint.sql
+docker exec -i sscope-pg-test psql -U postgres -d sscope_test -v ON_ERROR_STOP=1 \
+  < backend/migrations/003_grant_device_name_update.sql
 
 cd backend
 SSCOPE_TEST_DB_URL=postgres://postgres:testonly@127.0.0.1:15432/sscope_test \
@@ -490,14 +512,13 @@ The integration suite runs 11 tests covering the full HTTP pipeline: registratio
 
 | Suite | Framework | Result | Backend required |
 |-------|-----------|--------|-----------------|
-| C++ agent (11 GoogleTest suites) | GoogleTest + ctest | 157 cases pass | No |
-| C++ agent (system tests) | ctest binary | 3 pass | No |
-| Backend unit + route tests | Jest 29 + Supertest | 164 pass, 8 skipped | No |
+| C++ agent (11 unit suites + 3 system tests) | GoogleTest + ctest | 14 CTest entries pass | No |
+| Backend unit + route tests (10 suites) | Jest 29 + Supertest | 248 pass, 18 skipped | No |
 | Companion unit tests (3 suites) | Jest 29 | 48 pass | No |
-| Dashboard Vitest (component + demo unit/structural) | Vitest 5.1 + RTL 16.3 | 153 pass | No |
-| Dashboard production smoke E2E (mocked API) | Playwright 1.65 | 7 pass | No (mocked) |
-| Dashboard demo E2E (synthetic fixtures) | Playwright 1.65 | 10 pass | No |
-| Backend integration (live DB) | Jest 29 | 11 pass | Yes (Docker) |
+| Dashboard Vitest (component + demo unit/structural) | Vitest 5.1 + RTL 16.3 | 154 pass | No |
+| Dashboard smoke + companion E2E (mocked API) | Playwright 1.65 | 16 pass | No (mocked) |
+| Dashboard demo E2E (synthetic fixtures) | Playwright 1.65 | 11 pass | No |
+| Backend integration (live DB) | Jest 29 | 11 pass | Yes |
 
 ---
 
@@ -577,7 +598,7 @@ Phase 1 MVP is complete (November 2026). macOS is the validated platform.
 - React dashboard: authenticated sessions with shared navigation layout, run history with free-text search, Run Benchmarks button with live log panel, source labels (Agent Run / Synthetic / Imported), comparison result view with mean timings and caveats, JSON export
 - Interactive demo dashboard: browser-only preview with synthetic fixtures, fail-closed axios adapter, `HashRouter`-based routing, and static auth bypass; production bundle isolation verified at three levels (Vitest structural tests, bundle grep, Playwright network guard)
 - GitHub Pages deployment via GitHub Actions with artifact safety scanning; published at <https://nooralazzawi.github.io/SiliconScope-AI/>
-- Comprehensive test suite: 157 C++ GoogleTest cases + 3 system tests, 164 backend tests (8 skipped), 48 companion tests, 153 dashboard Vitest tests (13 test files), 7 production smoke E2E tests, 10 demo E2E tests, 11 backend integration tests
+- Comprehensive test suite: 14 C++ CTest entries (11 unit suites + 3 system tests), 248 backend unit tests (18 skipped, 10 suites), 48 companion tests, 154 dashboard Vitest tests (13 test files), 16 smoke + companion E2E tests, 11 demo E2E tests, 11 backend integration tests
 
 **Production hardening — planned post-Phase 1**:
 - Replace in-memory session store with a persistent, process-independent store (Redis or database-backed) so sessions survive backend restarts
