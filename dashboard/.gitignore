@@ -28,3 +28,7 @@ dist-demo
 dist-verification/
 dist-demo-verification/
 .vitest/
+
+# Allow the demo-mode Vite flag; not a secret — value is always VITE_DEMO_MODE=true.
+# Needed so a clean clone can run the demo Playwright suite without manual setup.
+!.env.demo
