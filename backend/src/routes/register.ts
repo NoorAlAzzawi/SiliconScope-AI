@@ -8,13 +8,13 @@ export const registerRouter = Router();
 interface RegistrationState {
   tokenHash: string;
   consumed: boolean;
-  mutex: boolean;
+  lock: Promise<void>;
 }
 
 let state: RegistrationState | null = null;
 
 export function initRegistration(tokenHash: string): void {
-  state = { tokenHash, consumed: false, mutex: false };
+  state = { tokenHash, consumed: false, lock: Promise.resolve() };
 }
 
 const UUID_V4_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -27,7 +27,11 @@ function errorResponse(res: Response, status: number, code: string, message: str
   res.status(status).json({ error: { code, message } });
 }
 
-registerRouter.post('/', async (req: Request, res: Response): Promise<void> => {
+// _handleRegistration is exported as a minimal test seam so the handler can be
+// called directly in concurrency tests without going through HTTP (which
+// serialises requests via event-loop I/O boundaries in a single-threaded
+// environment with synchronously-resolving mocks).
+export async function _handleRegistration(req: Request, res: Response): Promise<void> {
   if (req.headers.authorization) {
     errorResponse(res, 400, 'VALIDATION_ERROR', 'Authorization header must not be present for device registration.');
     return;
@@ -60,29 +64,49 @@ registerRouter.post('/', async (req: Request, res: Response): Promise<void> => {
     return;
   }
 
-  // Step 1: Check consumed before bcrypt work
-  if (state.consumed) {
-    errorResponse(res, 409, 'SETUP_TOKEN_CONSUMED', 'Setup token has already been used. Restart the server to re-register.');
-    return;
-  }
+  // Capture state reference at handler entry before the first await, so we
+  // always refer to the same object even if initRegistration is called again.
+  const s = state;
 
-  // Step 2: Verify token
+  // Promise-chain mutex: each handler appends a ticket to the chain and awaits
+  // the previous tail.  Only one handler occupies the critical section at a time.
+  let release!: () => void;
+  const prev = s.lock;
+  s.lock = s.lock.then(() => new Promise<void>((resolve) => { release = resolve; }));
+  await prev;
+
+  // ── Critical section ────────────────────────────────────────────────────────
+  // Exactly one of: (a) return 409 consumed, (b) return 401 invalid,
+  // (c) set s.consumed = true and fall through.  release() fires in finally.
   let tokenValid: boolean;
   try {
-    tokenValid = await bcrypt.compare(body.setup_token as string, state.tokenHash);
-  } catch {
-    errorResponse(res, 401, 'SETUP_TOKEN_INVALID', 'Setup token verification failed.');
-    return;
-  }
+    // Step 1: consumed guard (serialized — no concurrent handler can pass this)
+    if (s.consumed) {
+      errorResponse(res, 409, 'SETUP_TOKEN_CONSUMED', 'Setup token has already been used. Restart the server to re-register.');
+      return;
+    }
 
-  // Step 3: Mismatch
-  if (!tokenValid) {
-    errorResponse(res, 401, 'SETUP_TOKEN_INVALID', 'Invalid setup token.');
-    return;
-  }
+    // Step 2: Verify token
+    try {
+      tokenValid = await bcrypt.compare(body.setup_token as string, s.tokenHash);
+    } catch {
+      errorResponse(res, 401, 'SETUP_TOKEN_INVALID', 'Setup token verification failed.');
+      return;
+    }
 
-  // Step 4: Consume token before DB write
-  state.consumed = true;
+    // Step 3: Mismatch
+    if (!tokenValid) {
+      errorResponse(res, 401, 'SETUP_TOKEN_INVALID', 'Invalid setup token.');
+      return;
+    }
+
+    // Step 4: Mark consumed inside the lock — prevents any subsequent handler
+    // from passing the consumed guard.
+    s.consumed = true;
+  } finally {
+    release();
+  }
+  // ── End critical section ────────────────────────────────────────────────────
 
   const plainApiKey = crypto.randomBytes(32).toString('base64url');
   let apiKeyHash: string;
@@ -114,4 +138,6 @@ registerRouter.post('/', async (req: Request, res: Response): Promise<void> => {
 
   // Step 7: Return plaintext key once
   res.status(201).json({ device_id: deviceId, api_key: plainApiKey });
-});
+}
+
+registerRouter.post('/', _handleRegistration);
