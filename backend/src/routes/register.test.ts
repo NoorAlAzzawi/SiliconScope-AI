@@ -9,8 +9,7 @@ import request from 'supertest';
 import { EventEmitter } from 'events';
 import app from '../app';
 import { setPool } from '../middleware/auth';
-import { initRegistration, _handleRegistration } from './register';
-import type { Request, Response } from 'express';
+import { initRegistration } from './register';
 
 // ── Mock bcrypt ───────────────────────────────────────────────────────────────
 jest.mock('bcryptjs', () => ({
@@ -179,118 +178,31 @@ describe('POST /api/v1/register', () => {
 
 const DEVICE_ID_B = 'bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb';
 
-// ── Baseline race tests ───────────────────────────────────────────────────────
-// These tests call _handleRegistration DIRECTLY (bypassing HTTP) so both
-// handlers start in the same synchronous stack and their await points truly
-// interleave.  Against the unpatched implementation (no lock) they confirm the
-// race: both handlers simultaneously pass the consumed=false check, then both
-// write to the DB.  Against the patched implementation they would time out
-// (only one compare call fires, bothCalledP never resolves), so the describe
-// block is marked skip after the fix is verified — the tests are preserved as
-// evidence.
+// ── Baseline race evidence (preserved as documentation; not an active test) ───
 //
-// Run baseline (unpatched) → both tests PASS → race confirmed.
-// Run after fix → describe.skip → both tests skipped.
-
-function makeDirectReq(overrides: Record<string, unknown> = {}): Request {
-  return {
-    headers: {},
-    cookies: {},
-    body: { device_id: DEVICE_ID, device_name: DEVICE_NAME, setup_token: PLAINTEXT_TOKEN, ...overrides },
-  } as unknown as Request;
-}
-
-function makeDirectRes(): Response & { getStatus(): number } {
-  let _status = 0;
-  const res = {
-    status(s: number) { _status = s; return res; },
-    json() { return res; },
-    getStatus() { return _status; },
-  } as unknown as Response & { getStatus(): number };
-  return res;
-}
-
-describe.skip('Concurrency — baseline race reproduction (preserved evidence; unpatched code only)', () => {
-  it('direct handler: same-device concurrent valid both bypass consumed check → 2 INSERTs', async () => {
-    let count = 0;
-    let bothCalledResolve!: () => void;
-    const bothCalledP = new Promise<void>((r) => { bothCalledResolve = r; });
-    let releaseAll!: () => void;
-    const releaseP = new Promise<void>((r) => { releaseAll = r; });
-
-    mockBcryptCompare.mockImplementation(async () => {
-      if (++count >= 2) bothCalledResolve(); // both handlers past the consumed=false check simultaneously
-      await releaseP;
-      return true;
-    });
-
-    let insertCount = 0;
-    (mockPool.query as jest.Mock).mockImplementation(async (sql: string, params?: unknown[]) => {
-      if (sql.trim().toLowerCase().startsWith('insert into devices')) {
-        insertCount++;
-        const p = params as unknown[];
-        devicesStore[p[0] as string] = { device_name: p[1] as string, api_key_hash: p[2] as string };
-      }
-      return { rows: [] };
-    });
-
-    const resA = makeDirectRes();
-    const resB = makeDirectRes();
-
-    // Both handlers start in the same synchronous frame — no HTTP round-trip.
-    const pA = _handleRegistration(makeDirectReq(), resA);
-    const pB = _handleRegistration(makeDirectReq(), resB);
-
-    await bothCalledP; // both handlers simultaneously past the consumed guard → race confirmed
-    releaseAll();
-
-    await Promise.all([pA, pB]);
-
-    // Broken code: no lock → both succeed → 2 DB writes.
-    expect(insertCount).toBe(2);
-    expect(resA.getStatus()).toBe(201);
-    expect(resB.getStatus()).toBe(201);
-  });
-
-  it('direct handler: different-device concurrent valid both bypass consumed check → 2 INSERTs', async () => {
-    let count = 0;
-    let bothCalledResolve!: () => void;
-    const bothCalledP = new Promise<void>((r) => { bothCalledResolve = r; });
-    let releaseAll!: () => void;
-    const releaseP = new Promise<void>((r) => { releaseAll = r; });
-
-    mockBcryptCompare.mockImplementation(async () => {
-      if (++count >= 2) bothCalledResolve();
-      await releaseP;
-      return true;
-    });
-
-    let insertCount = 0;
-    (mockPool.query as jest.Mock).mockImplementation(async (sql: string, params?: unknown[]) => {
-      if (sql.trim().toLowerCase().startsWith('insert into devices')) {
-        insertCount++;
-        const p = params as unknown[];
-        devicesStore[p[0] as string] = { device_name: p[1] as string, api_key_hash: p[2] as string };
-      }
-      return { rows: [] };
-    });
-
-    const resA = makeDirectRes();
-    const resB = makeDirectRes();
-
-    const pA = _handleRegistration(makeDirectReq(), resA);
-    const pB = _handleRegistration(makeDirectReq({ device_id: DEVICE_ID_B, device_name: 'device-b' }), resB);
-
-    await bothCalledP;
-    releaseAll();
-
-    await Promise.all([pA, pB]);
-
-    expect(insertCount).toBe(2);
-    expect(resA.getStatus()).toBe(201);
-    expect(resB.getStatus()).toBe(201);
-  });
-});
+// Before the promise-chain lock was introduced, concurrent registration handlers
+// could simultaneously bypass the `s.consumed === false` guard.
+//
+// Evidence was collected via direct calls to _handleRegistration, bypassing HTTP:
+// with synchronously-resolving mocks, Supertest requests complete entirely in one
+// microtask pass before a second TCP connection is accepted, making HTTP an
+// unreliable vehicle for demonstrating the race. Direct calls start both handlers
+// in the same synchronous frame so their await points genuinely interleave.
+//
+// Barrier pattern (unpatched code):
+//   mockBcryptCompare increments `count` and waits on `releaseP`. Because there is
+//   no lock, both handlers reach bcrypt.compare() while s.consumed is still false.
+//   When count >= 2, bothCalledP resolves; releaseAll() fires; both comparisons
+//   return true → both set s.consumed = true (data race) → 2 DB INSERTs → both
+//   handlers return 201. Confirmed for same-device and different-device pairs.
+//
+// Result on unpatched code: insertCount = 2, resA.status = 201, resB.status = 201.
+//
+// Under the patched implementation: the second handler blocks at `await prev`
+// (promise-chain lock). Only one bcrypt.compare fires; `bothCalledP` (requiring
+// count >= 2) is never satisfied. The two skipped test definitions were removed
+// after the fix was verified and the regression suite below was confirmed to cover
+// the same outcomes via HTTP with a setImmediate yield.
 
 describe('Concurrency — registration serialization and regression', () => {
   let concServer: http.Server;
@@ -320,6 +232,7 @@ describe('Concurrency — registration serialization and regression', () => {
     () =>
       new Promise<void>((resolve) => {
         process.env.SSCOPE_DISABLE_RATE_LIMIT = savedRateLimit;
+        setPool(mockPool);
         concServer.close(() => resolve());
       }),
   );

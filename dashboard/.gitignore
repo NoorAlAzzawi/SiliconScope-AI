@@ -23,3 +23,8 @@ dist-demo
 *.njsproj
 *.sln
 *.sw?
+
+# Verification build outputs
+dist-verification/
+dist-demo-verification/
+.vitest/
