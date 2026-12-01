@@ -141,6 +141,52 @@ static int cmd_run(const Options& opts) {
         std::cerr << "sscope: --build-config is not supported for 'sscope run'\n";
         return 1;
     }
+
+    // Workload registry: spec_id is the user-facing CLI selector (BENCHMARK_SPEC §5.2);
+    // name is the benchmark canonical name stored in the database (preserved for
+    // backward compatibility — see RQ-1 decision).
+    struct WorkloadDef {
+        const char* spec_id;
+        const char* name;
+        sscope::WorkloadResult (*fn)();
+    };
+
+    static const WorkloadDef workloads[] = {
+        {"synthetic.cpu.integer",     "BM_cpu_integer_lcg",   sscope::run_cpu_integer},
+        {"synthetic.cpu.float",       "BM_cpu_float_trig",    sscope::run_cpu_float},
+        {"synthetic.memory.seq_read", "BM_memory_seq_memcpy", sscope::run_memory_seq},
+        {"synthetic.memory.rand_read","BM_memory_rand_chase",  sscope::run_memory_rand},
+        {"synthetic.thread.scaling",  "BM_thread_scaling",    sscope::run_thread_scaling},
+    };
+    static constexpr size_t N_WORKLOADS = sizeof(workloads) / sizeof(workloads[0]);
+
+    // Validate the optional workload selector before opening the database,
+    // executing benchmarks, writing any temp files, or performing database writes.
+    // Note: apply_stored_credentials() runs in main() before dispatch, so credential
+    // loading cannot be prevented here.
+    const WorkloadDef* selected = nullptr;
+    if (!opts.positional_args.empty()) {
+        if (opts.positional_args.size() > 1) {
+            std::cerr << "sscope run: at most one workload selector is allowed\n"
+                      << "usage: sscope run [<workload-id>]\n";
+            return 1;
+        }
+        const std::string& selector = opts.positional_args[0];
+        for (size_t i = 0; i < N_WORKLOADS; ++i) {
+            if (selector == workloads[i].spec_id) {
+                selected = &workloads[i];
+                break;
+            }
+        }
+        if (!selected) {
+            std::cerr << "sscope: unknown workload '" << selector << "'\n"
+                      << "supported workload identifiers:\n";
+            for (size_t i = 0; i < N_WORKLOADS; ++i)
+                std::cerr << "  " << workloads[i].spec_id << '\n';
+            return 1;
+        }
+    }
+
     sscope::LocalDb db(opts.db_path);
 
     // §4.3: flush pending sessions before the primary operation if backend is reachable.
@@ -160,24 +206,12 @@ static int cmd_run(const Options& opts) {
 
     sscope::BenchmarkImporter importer(db, opts.server_url, opts.api_key);
 
-    // Run all built-in workloads and collect results.
     // All workloads must succeed before any write occurs to avoid partial sessions.
-    struct WorkloadDef {
-        const char* name;
-        sscope::WorkloadResult (*fn)();
-    };
-
-    static const WorkloadDef workloads[] = {
-        {"BM_cpu_integer_lcg",   sscope::run_cpu_integer},
-        {"BM_cpu_float_trig",    sscope::run_cpu_float},
-        {"BM_memory_seq_memcpy", sscope::run_memory_seq},
-        {"BM_memory_rand_chase", sscope::run_memory_rand},
-        {"BM_thread_scaling",    sscope::run_thread_scaling},
-    };
-
     std::vector<sscope::NamedWorkloadResult> collected;
     int failed = 0;
-    for (const auto& w : workloads) {
+    for (size_t i = 0; i < N_WORKLOADS; ++i) {
+        const WorkloadDef& w = workloads[i];
+        if (selected && selected != &w) continue;
         std::cerr << "running " << w.name << "...\n";
         try {
             sscope::WorkloadResult result = w.fn();
