@@ -129,3 +129,36 @@ set_tests_properties(st_sscope_env_creds_no_keychain PROPERTIES
     PASS_REGULAR_EXPRESSION "PASS:"
     FAIL_REGULAR_EXPRESSION "FAIL:"
 )
+
+# ── Regression: sscope run --commit stores SHA verbatim (FR-C-002) ────────────
+#
+# Two sub-cases in one shell script:
+#   1. With --commit: git_sha column in sessions must equal the supplied value.
+#   2. Without --commit: git_sha column must be NULL (synthetic JSON carries none).
+#
+# Isolation: fresh HOME, no server URL, no Keychain access, no network.
+add_test(NAME st_sscope_run_commit_sha_stored
+    COMMAND bash -c
+        "set -e; \
+         TMPDIR=$(mktemp -d /tmp/sscope_ctest_commitsha_XXXXXX); \
+         trap 'rm -rf \"\$TMPDIR\"' EXIT; \
+         TEST_SHA=abc1234def5678testsha; \
+         HOME=\"\$TMPDIR\" ${CMAKE_BINARY_DIR}/sscope run \
+             --db \"\$TMPDIR/with_commit.db\" \
+             --commit \"\$TEST_SHA\" 2>/dev/null; \
+         STORED=$(sqlite3 \"\$TMPDIR/with_commit.db\" \
+             \"SELECT git_sha FROM sessions WHERE source='synthetic' LIMIT 1;\"); \
+         [ \"\$STORED\" = \"\$TEST_SHA\" ] \
+             || { echo \"FAIL: expected git_sha='\$TEST_SHA' got='\$STORED'\"; exit 1; }; \
+         HOME=\"\$TMPDIR\" ${CMAKE_BINARY_DIR}/sscope run \
+             --db \"\$TMPDIR/no_commit.db\" 2>/dev/null; \
+         NULL_SHA=$(sqlite3 \"\$TMPDIR/no_commit.db\" \
+             \"SELECT COALESCE(git_sha,'__NULL__') FROM sessions WHERE source='synthetic' LIMIT 1;\"); \
+         [ \"\$NULL_SHA\" = '__NULL__' ] \
+             || { echo \"FAIL: expected git_sha=NULL without --commit got='\$NULL_SHA'\"; exit 1; }; \
+         echo 'PASS: git SHA stored verbatim with --commit; NULL without --commit'"
+)
+set_tests_properties(st_sscope_run_commit_sha_stored PROPERTIES
+    PASS_REGULAR_EXPRESSION "PASS:"
+    FAIL_REGULAR_EXPRESSION "FAIL:"
+)

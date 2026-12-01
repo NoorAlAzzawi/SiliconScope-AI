@@ -239,6 +239,7 @@ static int cmd_run(const Options& opts) {
     }
 
     sscope::ImportOptions run_opts;
+    run_opts.git_sha        = opts.commit_sha;
     run_opts.source_override = "synthetic";
 
     // import() may throw; TmpGuard ensures temp file is deleted regardless.
