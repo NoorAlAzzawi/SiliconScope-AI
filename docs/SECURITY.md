@@ -502,13 +502,13 @@ The application user does NOT have `CREATE`, `DROP`, `TRUNCATE`, `ALTER`, or sup
 
 ### 13.1 Provenance Fields
 
-The following fields on the `sessions` table are immutable after insert: `source`, `source_marker`, `import_timestamp`. **(CX-S-2 — 2026-11-02: corrected table name from `runs` to `sessions`; the correct table per `ARCHITECTURE.md §6.1` is `sessions`.)**
+The following fields on the `sessions` table are immutable after insert: `source`, `source_marker`, `import_timestamp`, `content_fingerprint`. **(CX-S-2 — 2026-11-02: corrected table name from `runs` to `sessions`; the correct table per `ARCHITECTURE.md §6.1` is `sessions`.) (CX-S-5 — 2026-11-07: added `content_fingerprint` to the immutable fields list; enforced by migration `002_protect_content_fingerprint.sql`.)**
 
 ### 13.2 Enforcement
 
 Immutability is enforced at two layers:
 
-**Application layer:** There is no UPDATE code path for provenance fields. The application code contains no SQL that sets `source`, `source_marker`, or `import_timestamp` in an UPDATE statement.
+**Application layer:** There is no UPDATE code path for provenance fields. The application code contains no SQL that sets `source`, `source_marker`, `import_timestamp`, or `content_fingerprint` in an UPDATE statement.
 
 **Database layer:** A BEFORE UPDATE trigger prevents modification even if the application layer is bypassed (e.g., via a direct database connection or a future code path):
 
@@ -516,13 +516,14 @@ Immutability is enforced at two layers:
 CREATE OR REPLACE FUNCTION prevent_provenance_update()
 RETURNS TRIGGER AS $$
 BEGIN
-  IF NEW.source IS DISTINCT FROM OLD.source OR
-     NEW.source_marker IS DISTINCT FROM OLD.source_marker OR
-     NEW.import_timestamp IS DISTINCT FROM OLD.import_timestamp THEN
-    RAISE EXCEPTION
-      'provenance fields (source, source_marker, import_timestamp) are immutable after insert';
-  END IF;
-  RETURN NEW;
+    IF NEW.source IS DISTINCT FROM OLD.source OR
+       NEW.source_marker IS DISTINCT FROM OLD.source_marker OR
+       NEW.import_timestamp IS DISTINCT FROM OLD.import_timestamp OR
+       NEW.content_fingerprint IS DISTINCT FROM OLD.content_fingerprint THEN
+        RAISE EXCEPTION
+            'provenance fields (source, source_marker, import_timestamp, content_fingerprint) are immutable after insert';
+    END IF;
+    RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;
 
