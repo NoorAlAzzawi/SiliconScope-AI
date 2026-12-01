@@ -1263,4 +1263,360 @@ The following gaps must be addressed before implementation begins:
 
 ---
 
+## Appendix B — Assembly Review (FR-A-015, FR-A-022)
+
+This appendix satisfies the documented assembly review release gate at REQUIREMENTS.md §5.4
+(FR-A-022): *"Documented assembly review for each workload confirms the measured operations are
+present. This review is a release gate for the benchmark suite."*
+
+### B.1 Acceptance Criteria
+
+Per FR-A-015 and FR-A-022, each implemented workload must:
+
+1. Apply `DoNotOptimize()` and/or `ClobberMemory()` around the measured work.
+2. Retain the measured operations (arithmetic, memory, or thread instructions) in the
+   optimized output — not elided, hoisted out of the loop, constant-folded, or replaced
+   with no-ops.
+3. Produce non-uniformly-zero execution times across hardware types (runtime criterion).
+   Integration test `st_sscope_run_stores_session` confirms that 30 raw samples are stored
+   per benchmark case; it does not assert individual sample values are non-zero. The assembly
+   analysis in §B.5 is the primary evidence that each workload performs real work.
+
+Failure criterion (FR-A-015): a workload producing uniformly zero or constant execution time
+across hardware types is presumed elided and must not be released.
+
+### B.2 Review Environment
+
+| Field                   | Value                                                        |
+|-------------------------|--------------------------------------------------------------|
+| Review date             | 2026-11-30                                                   |
+| Compiler                | Apple Clang 15.0.0 (clang-1500.3.9.4)                       |
+| Compiler path           | `/usr/bin/c++`                                               |
+| Target architecture     | `arm64-apple-darwin23.3.0` (Apple M1)                       |
+| Build type              | Release (`-O3 -DNDEBUG -arch arm64`)                         |
+| C++ standard            | `-std=c++20`                                                 |
+| LTO                     | Not used (no `-flto`; `CMAKE_EXE_LINKER_FLAGS_RELEASE` empty)|
+| Repository commit       | `6089d472adac23167357584a6ddc4be364666b6d`                   |
+| Assembly files          | Stored outside repository at review time; reproducible below |
+
+This review is architecture-specific. Compiler behavior on other targets (x86_64, macOS 13,
+other Clang versions) is not covered and must be re-verified independently (see §B.7).
+
+### B.3 Reproduction Commands
+
+```bash
+CXX=/usr/bin/c++
+REPO=/path/to/SiliconScope-AI-fresh   # adapt to local path
+
+for SRC in cpu_integer cpu_float memory_seq memory_rand thread_scaling; do
+    $CXX -O3 -DNDEBUG -std=c++20 -arch arm64 \
+         -I"$REPO/agent/include" \
+         -I"$REPO/agent/third_party/nlohmann_json" \
+         -S -o "${SRC}.s" \
+         "$REPO/agent/src/workloads/${SRC}.cpp"
+done
+```
+
+Inspect the generated `.s` files to verify the findings in §B.5.
+
+### B.4 Anti-Elision Primitives
+
+Both primitives are defined in `agent/include/sscope/workloads/utils.h`:
+
+```cpp
+// Forces value into a register or memory location; prevents the compiler from
+// discarding the computed value as unused. The "+r,m" constraint declares the
+// value as both read and written by the asm statement.
+template <typename T>
+inline void DoNotOptimize(T& value) {
+    asm volatile("" : "+r,m"(value) : : "memory");
+}
+
+// Declares all memory as potentially modified; prevents the compiler from
+// hoisting memory operations out of the guarded region.
+inline void ClobberMemory() {
+    asm volatile("" : : : "memory");
+}
+```
+
+**arm64 / Clang 15 behavior observed in this review:** With `-O3`, Clang consistently chose the
+memory ("m") variant of the `"+r,m"` constraint for all scalar operands (uint64_t, double). This
+produces a stack spill pattern — the value is stored to the stack (`str`) before the asm barrier
+and loaded from the stack (`ldr`) on the next use. The asm statement itself appears as:
+
+```
+; InlineAsm Start
+; InlineAsm End
+```
+
+This is Apple Clang's representation of a zero-instruction `asm volatile` block; the barrier
+effect is enforced by the constraint annotations, not by emitted instructions. The `volatile`
+qualifier prevents the block from being removed by the optimizer. The `"memory"` clobber in both
+`DoNotOptimize` and `ClobberMemory` forces a compiler-level memory fence at each site.
+
+Consequence: each inner iteration includes one `ldr` and one `str` per `DoNotOptimize` call. This
+overhead is real and constant per iteration; it is included in all 30 raw sample measurements and
+therefore cancels in relative comparisons between baseline and candidate sessions.
+
+### B.5 Per-Workload Findings
+
+---
+
+#### B.5.1 BM_cpu_integer_lcg (`synthetic.cpu.integer`)
+
+**Source:** `agent/src/workloads/cpu_integer.cpp`
+**Kernel function:** `sscope::run_lcg(uint64_t)` — *inlined into `run_cpu_integer()` at -O3*
+**Symbols generated:** `__ZN6sscope15run_cpu_integerEv` (run_lcg inlined; no separate symbol)
+
+**Key inner loop assembly (LBB0_4 in `run_cpu_integer`):**
+
+```asm
+LBB0_4:                             ; Inner loop — counts down from n_inner
+    ldr  x9, [sp, #48]              ; load result (forced to memory by DoNotOptimize)
+    madd x9, x9, x22, x23          ; result = result * 6364136223846793005 + 1442695040888963407
+    str  x9, [sp, #48]              ; store result (DoNotOptimize spill)
+    ; InlineAsm Start
+    ; InlineAsm End                 ; DoNotOptimize(result) barrier
+    subs x8, x8, #1
+    b.ne LBB0_4                    ; loop until i == 0
+; InlineAsm Start
+; InlineAsm End                     ; ClobberMemory() barrier (after loop)
+```
+
+LCG constants are loaded into x22 (`6364136223846793005`) and x23 (`1442695040888963407`) in the
+function prologue and remain in registers for the full loop duration.
+
+**Analysis:**
+- `madd` is present in the inner loop — the LCG multiply-add is not elided or constant-folded.
+- The loop is a counted decrement loop (`subs/b.ne`) with the correct iteration count.
+- `DoNotOptimize(result)` barrier appears after every `str`, preventing register propagation
+  across iterations and forcing a dependency on the stored value.
+- `ClobberMemory()` barrier appears after the loop exit.
+- No loop vectorization: the LCG dependency chain (each iteration reads the previous result)
+  prevents vectorization regardless of the barrier.
+
+**Verdict: PASS**
+
+---
+
+#### B.5.2 BM_cpu_float_trig (`synthetic.cpu.float`)
+
+**Source:** `agent/src/workloads/cpu_float.cpp`
+**Kernel function:** `sscope::run_fpu_chain(uint64_t)` — *inlined into `run_cpu_float()` at -O3*
+**Symbols generated:** `__ZN6sscope13run_cpu_floatEv` (run_fpu_chain inlined; no separate symbol)
+
+**Key inner loop assembly (LBB0_4 in `run_cpu_float`):**
+
+```asm
+LBB0_4:                             ; Inner loop — counts down from n_inner
+    ldr  d9, [sp, #48]              ; load x (forced to memory by DoNotOptimize)
+    fmov d0, x22                    ; d0 = 0.001
+    fadd d0, d9, d0                 ; d0 = x + 0.001
+    bl   _sin                       ; d0 = sin(x + 0.001)
+    fmov d8, d0                     ; save sin result
+    fmov d0, x24                    ; d0 = 0.999
+    fmul d0, d9, d0                 ; d0 = x * 0.999
+    bl   _cos                       ; d0 = cos(x * 0.999)
+    fadd d0, d8, d0                 ; x = sin(x+0.001) + cos(x*0.999)
+    str  d0, [sp, #48]              ; store x (DoNotOptimize spill)
+    ; InlineAsm Start
+    ; InlineAsm End                 ; DoNotOptimize(x) barrier
+    subs x27, x27, #1
+    b.ne LBB0_4                    ; loop until i == 0
+; InlineAsm Start
+; InlineAsm End                     ; ClobberMemory() barrier (after loop)
+```
+
+**Analysis:**
+- Both `bl _sin` and `bl _cos` are present — real libm calls, not elided or replaced with
+  compile-time constants.
+- The chain `sin(x+0.001) + cos(x*0.999)` is computed in full each iteration.
+- The data-dependency chain (each iteration's `x` feeds the next) prevents hoisting or loop
+  interchange.
+- `DoNotOptimize(x)` barrier appears after each `str d0, [sp, #48]`.
+- `ClobberMemory()` barrier appears after loop exit.
+
+**Verdict: PASS**
+
+---
+
+#### B.5.3 BM_memory_seq_memcpy (`synthetic.memory.seq_read`)
+
+**Source:** `agent/src/workloads/memory_seq.cpp`
+**Kernel function:** `sscope::run_memcpy_seq(uint64_t)` — *retained as a separate symbol at -O3*
+**Symbols generated:** `__ZN6sscopeL14run_memcpy_seqEy`
+
+**Key inner loop assembly (LBB1_4 in `run_memcpy_seq`):**
+
+```asm
+LBB1_4:                             ; Inner loop — counts down from n_inner
+    ldr  x20, [x21, #24]            ; dst.data() (from static vector object)
+    ldr  x1,  [x21]                 ; src.data() (from static vector object)
+    mov  x0,  x20                   ; arg0 = dst
+    mov  w2,  #16777216             ; arg2 = 16 MiB (16 * 1024 * 1024)
+    bl   _memcpy                    ; memcpy(dst.data(), src.data(), 16 MiB)
+    ; InlineAsm Start
+    ; InlineAsm End                 ; DoNotOptimize(dst[0]) barrier
+    subs x19, x19, #1
+    b.ne LBB1_4                    ; loop until i == 0
+; InlineAsm Start
+; InlineAsm End                     ; ClobberMemory() barrier (after loop)
+```
+
+**Analysis:**
+- `bl _memcpy` with `w2 = 16777216` (16 MiB) is present in the inner loop — the copy is not
+  elided.
+- `DoNotOptimize(dst[0])` forces the first byte of `dst` to be treated as an observable output
+  of the asm, preventing the compiler from concluding that the memcpy destination is dead.
+- `ClobberMemory()` after the loop prevents the compiler from moving the memcpy outside the
+  timed region.
+- `src` and `dst` are `static` vectors initialized once; the same physical memory is copied on
+  every iteration, which is correct for a bandwidth measurement.
+
+**Specification deviation (documented):** §5.4 specifies four size variants (4 KiB, 256 KiB,
+4 MiB, 64 MiB), each producing a distinct benchmark entry with a `/4k`, `/256k`, `/4m`, or
+`/64m` suffix. The current implementation uses a single fixed 16 MiB buffer and produces one
+entry named `BM_memory_seq_memcpy` with no suffix. This is a spec conformance gap already
+carried in the Phase 1 reconciliation. The assembly review confirms the implemented work (a
+16 MiB sequential memory copy) is real and not elided; it does not resolve the conformance gap.
+
+**Verdict: PASS** (anti-elision confirmed; spec conformance gap documented separately)
+
+---
+
+#### B.5.4 BM_memory_rand_chase (`synthetic.memory.rand_read`)
+
+**Source:** `agent/src/workloads/memory_rand.cpp`
+**Kernel function:** `sscope::run_random_access(uint64_t)` — *retained as a separate symbol at -O3*
+**Symbols generated:** `__ZN6sscopeL17run_random_accessEy`
+
+**Key inner loop assembly (LBB1_3 outer / LBB1_4 inner in `run_random_access`):**
+
+```asm
+LBB1_3:                             ; Outer loop — iterates n_inner times
+    str  xzr, [sp, #8]             ; idx = 0
+    mov  w11, #1024                 ; step counter
+LBB1_4:                             ; Inner loop — 1024 pointer-chain steps
+    ldr  x12, [sp, #8]             ; load idx (forced to memory by DoNotOptimize)
+    and  x12, x12, #0x3fffff       ; idx % 4194304 (= RAND_BUFFER_ELEMS)
+    ldr  x13, [x9, ...]            ; load indices.data() pointer from static vector
+    ldr  x12, [x13, x12, lsl #3]  ; idx = indices[idx % RAND_BUFFER_ELEMS]
+    str  x12, [sp, #8]             ; store idx (DoNotOptimize spill)
+    ; InlineAsm Start
+    ; InlineAsm End                 ; DoNotOptimize(idx) barrier
+    subs x11, x11, #1
+    b.ne LBB1_4                   ; inner loop — 1024 steps
+    add  x8, x8, #1
+    cmp  x8, x19
+    b.ne LBB1_3                   ; outer loop — n_inner times
+; InlineAsm Start
+; InlineAsm End                     ; ClobberMemory() barrier (after outer loop)
+```
+
+**Analysis:**
+- The dependent load chain `ldr x12, [x13, x12, lsl #3]` is present — `indices[idx % 4M]` is
+  accessed on every inner step. Each access depends on the result of the previous access
+  (data-dependent pointer chase), which is the defining characteristic of a random-access
+  latency workload.
+- The mask `0x3fffff` correctly implements `% 4194304` for the 4M-element index array.
+- `DoNotOptimize(idx)` forces `idx` to memory between steps, preventing the compiler from
+  recognizing the chase as a closed-form sequence and unrolling or prefetching predictably.
+- Two-level loop structure matches the source: 1024 steps per outer iteration.
+- `ClobberMemory()` barrier appears after the outer loop.
+
+**Verdict: PASS**
+
+---
+
+#### B.5.5 BM_thread_scaling (`synthetic.thread.scaling`)
+
+**Source:** `agent/src/workloads/thread_scaling.cpp`
+**Kernel function:** `sscope::run_thread_lcg(uint64_t)` — *inlined into the `std::thread` proxy
+function at -O3*
+**Symbols generated:** `__ZN6sscope18run_thread_scalingEv` (outer function) and the mangled
+`std::__thread_proxy` specialization (which contains the inlined LCG kernel)
+
+**Key inner loop assembly (LBB10_4 in the thread proxy function):**
+
+```asm
+LBB10_4:                            ; Inner loop — counts down from n_inner
+    ldr  x12, [sp, #8]             ; load result (forced to memory by DoNotOptimize)
+    madd x12, x12, x9, x10        ; result = result * 6364136223846793005 + 1442695040888963407
+    str  x12, [sp, #8]             ; store result (DoNotOptimize spill)
+    ; InlineAsm Start
+    ; InlineAsm End                 ; DoNotOptimize(result) barrier
+    subs x8, x8, #1
+    b.ne LBB10_4                  ; loop until i == 0
+; InlineAsm Start
+; InlineAsm End                     ; ClobberMemory() barrier (after loop)
+```
+
+LCG constants x9 (`6364136223846793005`) and x10 (`1442695040888963407`) are the same as
+BM_cpu_integer_lcg; the kernel is identical code inlined per-thread.
+
+**Analysis:**
+- `madd` is present in the thread proxy's inner loop — the LCG step is not elided.
+- The thread proxy is the actual function pointer passed to `std::thread`; it executes in each
+  worker thread.
+- `DoNotOptimize(result)` and `ClobberMemory()` barriers are present, matching the cpu_integer
+  analysis.
+
+**Implementation note:** The implemented workload launches `hardware_concurrency()` threads per
+measurement iteration, each running the full LCG kernel independently. The measured wall-clock
+span covers thread launch through `join()`. This differs from the §5.5 spec model (barrier-
+synchronized T_set with multiple T values). The spec conformance gap is a pre-existing Phase 1
+known issue. The assembly review confirms that the kernel work (LCG per thread) is not elided.
+
+**Verdict: PASS**
+
+---
+
+### B.6 Summary Table
+
+| Workload             | Spec ID                   | Kernel function      | Inlined? | Measured ops present? | Anti-elision barriers | Verdict      |
+|----------------------|---------------------------|----------------------|----------|-----------------------|-----------------------|--------------|
+| BM_cpu_integer_lcg   | synthetic.cpu.integer     | run_lcg              | Yes      | `madd` in loop        | DoNotOptimize + ClobberMemory | **PASS** |
+| BM_cpu_float_trig    | synthetic.cpu.float       | run_fpu_chain        | Yes      | `bl _sin`, `bl _cos`  | DoNotOptimize + ClobberMemory | **PASS** |
+| BM_memory_seq_memcpy | synthetic.memory.seq_read | run_memcpy_seq       | No       | `bl _memcpy` (16 MiB) | DoNotOptimize + ClobberMemory | **PASS** |
+| BM_memory_rand_chase | synthetic.memory.rand_read| run_random_access    | No       | dependent `ldr` chain | DoNotOptimize + ClobberMemory | **PASS** |
+| BM_thread_scaling    | synthetic.thread.scaling  | run_thread_lcg       | Yes*     | `madd` in thread proxy| DoNotOptimize + ClobberMemory | **PASS** |
+
+\* Inlined into the `std::thread` proxy function, not into the outer `run_thread_scaling()`.
+
+**FR-A-022 compliance verdict: ALL FIVE WORKLOADS PASS.** The release gate requirement at
+REQUIREMENTS.md:222 is satisfied for the platform reviewed (arm64, Apple Clang 15.0.0, macOS 14,
+Release / -O3 -DNDEBUG).
+
+### B.7 Limitations and Architecture-Specific Considerations
+
+1. **Platform scope.** This review covers arm64 (Apple M1) with Apple Clang 15.0.0 only. The
+   DoNotOptimize behavior (memory vs. register constraint choice), inlining decisions, and
+   vectorization behavior may differ on x86_64, other Clang versions, or GCC. See GAP-4 in
+   Appendix A: Intel x86_64 and macOS 13 require separate verification.
+
+2. **DoNotOptimize memory spill overhead.** On arm64 Clang 15, `"+r,m"` with scalar operands
+   consistently chose the memory ("m") constraint, adding one `ldr` and one `str` per
+   `DoNotOptimize` call. This overhead is constant per iteration and present in all 30 raw
+   samples; it does not affect the correctness of relative comparisons but is included in
+   per-iteration timing.
+
+3. **Inlining of kernel functions.** `run_lcg`, `run_fpu_chain`, and `run_thread_lcg` were all
+   inlined at -O3. If a future compiler version does not inline them, the per-iteration overhead
+   will include a function call. The barriers within each kernel remain effective regardless of
+   inlining.
+
+4. **memory_seq size variant gap.** The spec requires four size variants (§5.4); the
+   implementation uses a single 16 MiB buffer. This is a spec conformance gap carried in the
+   Phase 1 reconciliation and does not affect the assembly review finding that the work survives
+   optimization.
+
+5. **thread_scaling T_set gap.** The spec describes barrier-synchronized T_set measurements
+   (§5.5); the implementation measures a single thread count (`hardware_concurrency()`). This is
+   a spec conformance gap. The LCG kernel review is unaffected.
+
+6. **Re-review trigger.** This review must be repeated if any of the following change: compiler
+   version, target architecture, optimization level, or any workload source file.
+
+---
+
 *End of BENCHMARK_SPEC.md*
