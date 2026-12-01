@@ -33,8 +33,10 @@ add_sscope_test(test_pending_flush    test_pending_flush.cpp)
 add_sscope_test(test_run_persistence  test_run_persistence.cpp)
 
 # Integration: sscope run stores one synthetic session offline (no Keychain).
-# Uses an isolated HOME so load_server_url() returns "" and load_api_key() is
-# never called.  Verifies: 1 synthetic session, 5 cases, sync_status=pending,
+# Uses an isolated HOME and clears SSCOPE_SERVER_URL/SSCOPE_API_KEY so that
+# load_server_url() returns "" and load_api_key() is never called — HOME alone
+# does not block env var credential inheritance.
+# Verifies: 1 synthetic session, 5 cases, sync_status=pending,
 # and 30 raw samples in each case's measurements JSONB (requires SQLite JSON1,
 # available on macOS 12+ system sqlite3).
 add_test(NAME st_sscope_run_stores_session
@@ -42,7 +44,7 @@ add_test(NAME st_sscope_run_stores_session
         "set -e; \
          TMPDIR=$(mktemp -d /tmp/sscope_ctest_run_XXXXXX); \
          trap 'rm -rf \"\$TMPDIR\"' EXIT; \
-         HOME=\"\$TMPDIR\" ${CMAKE_BINARY_DIR}/sscope run \
+         SSCOPE_SERVER_URL='' SSCOPE_API_KEY='' HOME=\"\$TMPDIR\" ${CMAKE_BINARY_DIR}/sscope run \
              --db \"\$TMPDIR/run.db\" 2>/dev/null; \
          COUNT=$(sqlite3 \"\$TMPDIR/run.db\" \
              \"SELECT COUNT(*) FROM sessions WHERE source='synthetic';\"); \
@@ -62,7 +64,11 @@ set_tests_properties(st_sscope_run_stores_session PROPERTIES
 
 # ── Regression: offline import must not access Keychain when no server URL is configured.
 #
-# Uses a fresh HOME directory (no config.json) so load_server_url() returns empty.
+# Uses a fresh HOME directory (no config.json) and clears SSCOPE_SERVER_URL/SSCOPE_API_KEY
+# so load_server_url() returns empty regardless of the parent environment.
+# HOME alone does not block env var credential inheritance: load_server_url() checks
+# SSCOPE_SERVER_URL before reading the config file, so an inherited value would bypass
+# the HOME isolation and cause load_api_key() to be called (a false failure).
 # With apply_stored_credentials() fixed, load_api_key() must NOT be called.
 # If the fix is reverted, the binary will call load_api_key(), which prints
 # "Failed to read API key from Keychain" to stderr — caught by FAIL_REGULAR_EXPRESSION.
@@ -71,13 +77,13 @@ add_test(NAME st_offline_no_keychain_regression
         "set -e; \
          TMPDIR=$(mktemp -d /tmp/sscope_ctest_XXXXXX); \
          trap 'rm -rf \"\$TMPDIR\"' EXIT; \
-         HOME=\"\$TMPDIR\" ${CMAKE_BINARY_DIR}/sscope import \
+         SSCOPE_SERVER_URL='' SSCOPE_API_KEY='' HOME=\"\$TMPDIR\" ${CMAKE_BINARY_DIR}/sscope import \
            --db \"\$TMPDIR/test.db\" \
            ${CMAKE_CURRENT_SOURCE_DIR}/data/minimal_valid.json 2>&1"
 )
-# What this proves: a fresh HOME has no config.json, so load_server_url() returns "".
-# apply_stored_credentials() condition (api_key.empty() && !server_url.empty()) is FALSE,
-# so load_api_key() is NOT called — the import succeeds with no Keychain interaction.
+# What this proves: with no config.json and SSCOPE_SERVER_URL cleared, load_server_url()
+# returns "".  apply_stored_credentials() condition (api_key.empty() && !server_url.empty())
+# is FALSE, so load_api_key() is NOT called — the import succeeds with no Keychain interaction.
 #
 # Known gap: if the fix is reverted, load_api_key() IS called but returns errSecItemNotFound
 # silently (item doesn't exist in a fresh environment), so this test still passes.
@@ -136,21 +142,22 @@ set_tests_properties(st_sscope_env_creds_no_keychain PROPERTIES
 #   1. With --commit: git_sha column in sessions must equal the supplied value.
 #   2. Without --commit: git_sha column must be NULL (synthetic JSON carries none).
 #
-# Isolation: fresh HOME, no server URL, no Keychain access, no network.
+# Isolation: fresh HOME, SSCOPE_SERVER_URL/SSCOPE_API_KEY cleared, no Keychain
+# access, no network.  HOME alone does not block env var credential inheritance.
 add_test(NAME st_sscope_run_commit_sha_stored
     COMMAND bash -c
         "set -e; \
          TMPDIR=$(mktemp -d /tmp/sscope_ctest_commitsha_XXXXXX); \
          trap 'rm -rf \"\$TMPDIR\"' EXIT; \
          TEST_SHA=abc1234def5678testsha; \
-         HOME=\"\$TMPDIR\" ${CMAKE_BINARY_DIR}/sscope run \
+         SSCOPE_SERVER_URL='' SSCOPE_API_KEY='' HOME=\"\$TMPDIR\" ${CMAKE_BINARY_DIR}/sscope run \
              --db \"\$TMPDIR/with_commit.db\" \
              --commit \"\$TEST_SHA\" 2>/dev/null; \
          STORED=$(sqlite3 \"\$TMPDIR/with_commit.db\" \
              \"SELECT git_sha FROM sessions WHERE source='synthetic' LIMIT 1;\"); \
          [ \"\$STORED\" = \"\$TEST_SHA\" ] \
              || { echo \"FAIL: expected git_sha='\$TEST_SHA' got='\$STORED'\"; exit 1; }; \
-         HOME=\"\$TMPDIR\" ${CMAKE_BINARY_DIR}/sscope run \
+         SSCOPE_SERVER_URL='' SSCOPE_API_KEY='' HOME=\"\$TMPDIR\" ${CMAKE_BINARY_DIR}/sscope run \
              --db \"\$TMPDIR/no_commit.db\" 2>/dev/null; \
          NULL_SHA=$(sqlite3 \"\$TMPDIR/no_commit.db\" \
              \"SELECT COALESCE(git_sha,'__NULL__') FROM sessions WHERE source='synthetic' LIMIT 1;\"); \
@@ -236,9 +243,9 @@ add_test(NAME st_sscope_run_invalid_selector
            local label=\"\$1\"; shift; \
            local db=\"\$TMPDIR/\${label}.db\"; \
            local stdout_out stderr_out; \
-           stdout_out=\$(HOME=\"\$TMPDIR\" \"\$SSCOPE\" run --db \"\$db\" \"\$@\" 2>/dev/null) && { \
+           stdout_out=\$(SSCOPE_SERVER_URL='' SSCOPE_API_KEY='' HOME=\"\$TMPDIR\" \"\$SSCOPE\" run --db \"\$db\" \"\$@\" 2>/dev/null) && { \
                echo \"FAIL: '\$label' expected exit 1 but got exit 0\"; exit 1; }; \
-           stderr_out=\$(HOME=\"\$TMPDIR\" \"\$SSCOPE\" run --db \"\$db\" \"\$@\" 2>&1 >/dev/null) || true; \
+           stderr_out=\$(SSCOPE_SERVER_URL='' SSCOPE_API_KEY='' HOME=\"\$TMPDIR\" \"\$SSCOPE\" run --db \"\$db\" \"\$@\" 2>&1 >/dev/null) || true; \
            [ -z \"\$stdout_out\" ] || { echo \"FAIL: '\$label' produced unexpected stdout: \$stdout_out\"; exit 1; }; \
            [ -n \"\$stderr_out\" ] || { echo \"FAIL: '\$label' produced no stderr error message\"; exit 1; }; \
            if sqlite3 \"\$db\" 'SELECT 1 FROM sessions LIMIT 1;' 2>/dev/null | grep -q 1; then \
