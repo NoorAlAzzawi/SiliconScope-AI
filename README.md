@@ -20,30 +20,36 @@ A no-install preview is published on GitHub Pages via the `deploy-demo.yml` GitH
 
 **<https://nooralazzawi.github.io/SiliconScope-AI/>**
 
-The demo runs entirely in the browser. It uses synthetic fixtures and does not connect to a live backend, PostgreSQL database, or C++ agent.
+The demo runs entirely in the browser. It presents two distinct scenarios: illustrative synthetic benchmark data and a static fixture of the recorded Matrix Traversal experiment from [`examples/matrix-traversal/`](examples/matrix-traversal/). Neither scenario connects to a live backend, PostgreSQL database, or C++ agent.
 
 ### Sample data
 
-Two pre-configured benchmark sessions are included:
+Four pre-configured benchmark sessions are included across two scenarios:
 
+**Synthetic scenario** (Apple M2, arm64 — illustrative sample data):
 - **Baseline session** (`demo-session-baseline`) — reference measurements
 - **Candidate session** (`demo-session-candidate`) — post-change measurements
 
+**Recorded experiment** (Apple M1, arm64 — static fixture of real trial data, 2026-11-29):
+- **Row-major baseline** (`demo-matrix-baseline`) — cache-friendly traversal
+- **Column-major candidate** (`demo-matrix-candidate`) — stride-access traversal
+
 ### What to try
 
-1. The **Run History** page lists both sessions with timestamps and sync status.
-2. Click **Compare Demo Runs →** on the home page to trigger a pre-configured comparison.
-3. The **Comparison Result** page demonstrates three classification outcomes across three metrics:
+1. The **Run History** page lists all four sessions. The two synthetic sessions show a **Synthetic** source badge; the two recorded experiment sessions show an **Imported** badge.
+2. Click **Compare Synthetic Runs →** on the home page to explore the illustrative scenario:
    - **BM_cpu_integer** — Regression Detected: +14.9%, 125 ms → 143.6 ms, N=30, CV ≈1.5%
    - **BM_memory_bandwidth** — No Regression Detected: −7.8%, 250 ms → 230.5 ms (improvement)
    - **BM_cache_access** — Inconclusive: +3.5%, 45 ms → 46.6 ms, N=10, pAdj=0.08; a high-variance caveat is shown because CV exceeds 5%
+3. Click **View Matrix Traversal Experiment →** to see the recorded trial result:
+   - **BM_MatrixTraversal/repeats:10** — Regression Detected: +1538.6%, 50.4 µs → 826.5 µs, N=10 per variant, pAdj=7.55×10⁻¹⁴; provenance notes indicate user-supplied import with unverified build provenance
 4. Click any run row to view session detail with raw measurement rows.
 
 ### Demo disclosure
 
 | Property | Detail |
 |----------|--------|
-| Data | Synthetic fixtures only — no real benchmark measurements |
+| Data | Two scenarios: (1) illustrative synthetic fixtures and (2) a static fixture of the recorded Matrix Traversal experiment (`source: 'user-supplied import'`). Neither reflects live benchmark execution. |
 | Backend | None — all API calls are intercepted in-browser by a fail-closed axios adapter |
 | Database | None |
 | Agent | Not required |
@@ -445,10 +451,10 @@ cd agent/build
 ctest --output-on-failure
 ```
 
-**14 CTest targets, all passing** (≈17 s). The suite comprises two categories:
+**17 CTest targets, all passing** (≈17 s). The suite comprises two categories:
 
 - **11 GoogleTest suites — 157 individual test cases**: Credentials (4), RFC 8785 JCS fingerprint (41), Import pipeline (27), Local database (13), Platform metadata (8), Synthetic workloads (16), Statistics (9), Sync client (12), Security invariants (11), Pending flush (12), Run persistence (4)
-- **3 system-level integration tests** that compile and run the `sscope` binary end-to-end: `st_sscope_run_stores_session`, `st_offline_no_keychain_regression`, and `st_sscope_env_creds_no_keychain`
+- **6 system-level integration tests** that compile and run the `sscope` binary end-to-end: `st_sscope_run_stores_session`, `st_offline_no_keychain_regression`, `st_sscope_env_creds_no_keychain`, `st_sscope_run_commit_sha_stored`, `st_sscope_run_workload_selectors`, `st_sscope_run_invalid_selector`
 
 ### Backend tests (Jest + Supertest)
 
@@ -466,7 +472,7 @@ Suites: comparison engine (mean fields, CV fields, guard conditions, Holm–Bonf
 cd dashboard && npm test
 ```
 
-**154 tests pass** across 13 test files:
+**183 tests pass** across 13 test files:
 
 | File | Tests | Coverage |
 |------|-------|----------|
@@ -481,7 +487,7 @@ cd dashboard && npm test
 | `RunLog.test.tsx` | 18 | Live log panel rendering, SSE phase transitions |
 | `companion.test.ts` | 15 | Companion API client function calls and error handling |
 | `useCompanionRun.test.ts` | 24 | Companion run hook state machine (idle → running → synced) |
-| `demoApiAdapter.test.ts` | 11 | 5 matched routes return correct fixtures; 3 unmatched URLs throw explicitly; 3 tests confirm `fetch` and `XMLHttpRequest` are never called |
+| `demoApiAdapter.test.ts` | 41 | Matched routes for both scenarios (synthetic and MT); exact ordered-pair routing (valid pairs, reversed, mixed-scenario, identical, unknown); data provenance (source labels, build_type, session count); recorded trial statistics (classification, delta_pct, means, N, CVs, p_raw, p_adjusted, t_statistic, flags, overall_summary, rule_based_explanation); fail-closed unhandled requests; network guard (`fetch` and `XMLHttpRequest` never called) |
 | `demoIsolation.test.tsx` | 7 | No static demo imports in production source files; dynamic import only in `main.tsx`; `.env` and `.env.production` clean; `ProtectedRoute` auth enforcement unchanged |
 
 The demo test files (`demoApiAdapter.test.ts`, `demoIsolation.test.tsx`) use `vi.stubGlobal` to confirm the fail-closed adapter never reaches the browser network layer, and `fs`/`path` to verify source-level production isolation at test time.
@@ -507,9 +513,9 @@ The suite comprises two spec files:
 cd dashboard && npm run test:e2e:demo
 ```
 
-**11 E2E tests**, all passing. The Playwright demo config (`playwright.demo.config.ts`) starts a Vite dev server on port **5180** in `--mode demo`. The tracked `dashboard/.env.demo` file supplies `VITE_DEMO_MODE=true` automatically — no manual environment variable is required from a clean clone. No backend, database, or login is required; the fail-closed axios adapter intercepts all API calls in-process.
+**18 E2E tests**, all passing. The Playwright demo config (`playwright.demo.config.ts`) starts a Vite dev server on port **5180** in `--mode demo`. The tracked `dashboard/.env.demo` file supplies `VITE_DEMO_MODE=true` automatically — no manual environment variable is required from a clean clone. No backend, database, or login is required; the fail-closed axios adapter intercepts all API calls in-process.
 
-Tests cover: run list with demo data and banner, run detail for baseline and candidate sessions, compare page, comparison result (regression badge, high-CV caveat), network-request guard (confirms no `/api/` or `/dashboard/` requests reach the browser network layer), demo banner visibility across all pages, CTA visibility and absence, and full user journey from home → run detail → back → CTA → comparison result.
+Tests cover: run list with demo data and banner (all four sessions); run detail for all four sessions; compare page; synthetic comparison result (regression badge, high-CV caveat for BM_cache_access); Matrix Traversal comparison result (Regression Detected, +1538.6%, no high-CV caveat); network-request guard (confirms no `/api/` or `/dashboard/` requests reach the browser network layer); demo banner visibility across all pages; both CTA buttons visible on home page and absent on other pages; case study link (href and `target="_blank"` verified); full user journey via "Compare Synthetic Runs →" CTA; full user journey via "View Matrix Traversal Experiment →" CTA; MT comparison result direct load by ID; and responsive layout at 400px mobile width (no horizontal scroll, both CTAs visible).
 
 ### Backend integration tests
 
@@ -545,12 +551,12 @@ The integration suite runs 11 tests covering the full HTTP pipeline: registratio
 
 | Suite | Framework | Result | Backend required |
 |-------|-----------|--------|-----------------|
-| C++ agent (11 unit suites + 3 system tests) | GoogleTest + ctest | 14 CTest entries pass | No |
+| C++ agent (11 unit suites + 6 system tests) | GoogleTest + ctest | 17 CTest entries pass | No |
 | Backend unit + route tests (10 suites) | Jest 29 + Supertest | 248 pass, 18 skipped | No |
 | Companion unit tests (3 suites) | Jest 29 | 48 pass | No |
-| Dashboard Vitest (component + demo unit/structural) | Vitest 5.1 + RTL 16.3 | 154 pass | No |
+| Dashboard Vitest (component + demo unit/structural) | Vitest 5.1 + RTL 16.3 | 183 pass | No |
 | Dashboard smoke + companion E2E (mocked API) | Playwright 1.65 | 16 pass | No (mocked) |
-| Dashboard demo E2E (synthetic fixtures) | Playwright 1.65 | 11 pass | No |
+| Dashboard demo E2E (synthetic + recorded experiment) | Playwright 1.65 | 18 pass | No |
 | Backend integration (live DB) | Jest 29 | 11 pass | Yes |
 
 ---
@@ -567,7 +573,7 @@ The interactive demo is deployed automatically on every push to `main` that touc
 
 1. `actions/configure-pages@v5` — validates that Pages is enabled before spending CI minutes building
 2. Install dependencies with `npm ci` (Node 22, satisfying Vite 8's `^20.19.0 || >=22.12.0` engine requirement)
-3. Run all 153 Vitest unit and structural tests
+3. Run all 183 Vitest unit and structural tests
 4. Build demo: `npm run build:demo` → `tsc -b && vite build --mode demo --outDir dist-demo` (base path `/SiliconScope-AI/`)
 5. Safety scan of `dist-demo/`: rejects `.env` files, `*.pem` / `*.key` / `*.p12` / `*.pfx` files, and any file containing a PEM private-key header; aborts deployment on any match
 6. Verify demo fixture strings are present in the built bundle
@@ -629,9 +635,9 @@ Phase 1 MVP is complete (November 2026). macOS is the validated platform.
 - Statistical regression detection: Welch's t-test, Holm–Bonferroni correction, CV reporting, confounding factor detection, CI eligibility gate
 - Local Companion service: loopback-only Node.js process that launches `sscope run`, streams SSE progress to the dashboard, and authenticates to the backend via a shared secret
 - React dashboard: authenticated sessions with shared navigation layout, run history with free-text search, Run Benchmarks button with live log panel, source labels (Agent Run / Synthetic / Imported), comparison result view with mean timings and caveats, JSON export
-- Interactive demo dashboard: browser-only preview with synthetic fixtures, fail-closed axios adapter, `HashRouter`-based routing, and static auth bypass; production bundle isolation verified at three levels (Vitest structural tests, bundle grep, Playwright network guard)
+- Interactive demo dashboard: browser-only preview with synthetic fixtures and a static fixture of the recorded Matrix Traversal experiment, fail-closed axios adapter, `HashRouter`-based routing, and static auth bypass; production bundle isolation verified at three levels (Vitest structural tests, bundle grep, Playwright network guard)
 - GitHub Pages deployment via GitHub Actions with artifact safety scanning; published at <https://nooralazzawi.github.io/SiliconScope-AI/>
-- Comprehensive test suite: 14 C++ CTest entries (11 unit suites + 3 system tests), 248 backend unit tests (18 skipped, 10 suites), 48 companion tests, 154 dashboard Vitest tests (13 test files), 16 smoke + companion E2E tests, 11 demo E2E tests, 11 backend integration tests
+- Comprehensive test suite: 17 C++ CTest entries (11 unit suites + 6 system tests), 248 backend unit tests (18 skipped, 10 suites), 48 companion tests, 183 dashboard Vitest tests (13 test files), 16 smoke + companion E2E tests, 18 demo E2E tests, 11 backend integration tests
 
 **Production hardening — planned post-Phase 1**:
 - Replace in-memory session store with a persistent, process-independent store (Redis or database-backed) so sessions survive backend restarts
