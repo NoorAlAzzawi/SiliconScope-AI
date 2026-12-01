@@ -52,6 +52,38 @@ Two pre-configured benchmark sessions are included:
 
 ---
 
+## Real-World Performance Case Study
+
+[`examples/matrix-traversal/`](examples/matrix-traversal/) walks the full
+SiliconScope AI pipeline using a cache-performance demonstration: row-major versus
+column-major traversal of a 1024×1024 `uint32_t` matrix on Apple M1.
+
+**This is a recorded benchmark experiment, not a synthetic fixture.** The two
+variants are computationally identical — both accumulate the same matrix sum and
+produce the same checksum (549,756,338,176) — and differ only in loop order.
+Row-major traversal accesses contiguous memory, while column-major traversal uses
+a 4,096-byte stride, resulting in a less cache-friendly access pattern.
+
+**Recorded trial result (Apple M1, macOS 14.3.1, 2026-11-29):**
+
+| Variant | Mean | CV | N |
+|---|---|---|---|
+| Row-major (baseline) | 50.4 µs | 0.49% | 10 |
+| Column-major (candidate) | 826.5 µs | 4.01% | 10 |
+
+SiliconScope classified the difference as **Regression Detected**: +1538.6%
+(~16.4× slower), Welch's t-test with Holm–Bonferroni correction,
+adjusted p = 7.55 × 10⁻¹⁴. The comparison also reported CI gate eligibility
+based on sample count and variance thresholds. These are observations from one
+machine and one run; your hardware will produce its own numbers.
+
+Follow [`examples/matrix-traversal/WALKTHROUGH.md`](examples/matrix-traversal/WALKTHROUGH.md)
+to reproduce the workflow: build both variants, collect measurements, import JSON
+files into the backend, run a statistical comparison, and inspect results in the
+dashboard.
+
+---
+
 ## Architecture
 
 ```
@@ -331,7 +363,8 @@ The backend reads all configuration from environment variables. `set -a; source 
 On startup, the backend prints a one-time registration token to stdout:
 
 ```
-[sscope] Setup token: a3f8c2... (valid until first use)
+SiliconScope registration token: a3f8c2...
+Keep this safe — it is shown only once and expires after first use.
 ```
 
 Copy this token — it is consumed on first use.

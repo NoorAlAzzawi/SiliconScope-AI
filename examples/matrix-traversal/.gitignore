@@ -1,0 +1,8 @@
+# Compiled binaries (no extension on macOS/Linux)
+bench_baseline
+bench_candidate
+checksum_verify
+
+# Google Benchmark output files produced at runtime
+baseline.json
+candidate.json
