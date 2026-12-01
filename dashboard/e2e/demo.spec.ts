@@ -11,6 +11,24 @@ test('demo home shows run list with demo data and demo banner', async ({ page })
   await expect(page.getByRole('cell', { name: /Demo Run/i }).first()).toBeVisible();
 });
 
+test('demo home shows both CTA buttons and case study link', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByRole('link', { name: /Compare Synthetic Runs/i })).toBeVisible();
+  await expect(page.getByRole('link', { name: /View Matrix Traversal Experiment/i })).toBeVisible();
+  await expect(page.getByRole('link', { name: /Full methodology and recorded data/i })).toBeVisible();
+});
+
+test('case study link points to WALKTHROUGH.md on GitHub and opens in new tab', async ({ page }) => {
+  await page.goto('/');
+  const link = page.getByRole('link', { name: /Full methodology and recorded data/i });
+  await expect(link).toHaveAttribute(
+    'href',
+    'https://github.com/NoorAlAzzawi/SiliconScope-AI/blob/main/examples/matrix-traversal/WALKTHROUGH.md',
+  );
+  await expect(link).toHaveAttribute('target', '_blank');
+  await expect(link).toHaveAttribute('rel', /noopener/);
+});
+
 test('demo run detail page loads for baseline session', async ({ page }) => {
   await page.goto('/#/runs/demo-session-baseline');
   await expect(page.getByRole('note', { name: /demo mode/i })).toBeVisible();
@@ -82,27 +100,24 @@ test('demo banner is visible on runs, compare, and comparison result pages', asy
   }
 });
 
-test('"Compare Demo Runs" CTA is visible on home page and absent on other pages', async ({ page }) => {
+test('CTA buttons are visible on home page and absent on other pages', async ({ page }) => {
   await page.goto('/');
-  await expect(page.getByRole('link', { name: /Compare Demo Runs/i })).toBeVisible();
+  await expect(page.getByRole('link', { name: /Compare Synthetic Runs/i })).toBeVisible();
+  await expect(page.getByRole('link', { name: /View Matrix Traversal Experiment/i })).toBeVisible();
 
-  // CTA should not appear on other pages
+  // CTAs should not appear on other pages
   await page.goto('/#/compare');
-  await expect(page.getByRole('link', { name: /Compare Demo Runs/i })).not.toBeVisible();
+  await expect(page.getByRole('link', { name: /Compare Synthetic Runs/i })).not.toBeVisible();
+  await expect(page.getByRole('link', { name: /View Matrix Traversal Experiment/i })).not.toBeVisible();
 });
 
-test('"Compare Demo Runs" CTA navigates through the full comparison journey', async ({ page }) => {
+test('"Compare Synthetic Runs" CTA navigates through the full synthetic comparison journey', async ({ page }) => {
   // Start on home page
   await page.goto('/');
   await expect(page.getByRole('cell', { name: /Demo Run/i }).first()).toBeVisible();
 
-  // Click a run to view its detail
-  await page.getByRole('link', { name: /demo-ses/i }).first().click();
-  await expect(page.getByRole('heading', { name: /Demo Run/i })).toBeVisible();
-
-  // Go back and click the CTA
-  await page.goBack();
-  const ctaLink = page.getByRole('link', { name: /Compare Demo Runs/i });
+  // Click the synthetic CTA
+  const ctaLink = page.getByRole('link', { name: /Compare Synthetic Runs/i });
   await expect(ctaLink).toBeVisible();
   await ctaLink.click();
 
@@ -112,11 +127,71 @@ test('"Compare Demo Runs" CTA navigates through the full comparison journey', as
   await expect(page.getByRole('cell', { name: 'BM_memory_bandwidth' })).toBeVisible();
   await expect(page.getByRole('cell', { name: 'BM_cache_access' })).toBeVisible();
 
-  // High-CV caveat visible
+  // High-CV caveat visible (synthetic scenario has high_cv for BM_cache_access)
   await expect(
     page.getByText('High variance detected (baseline CV=8.4%, candidate CV=9.1%). Detection sensitivity is reduced.'),
   ).toBeVisible();
 
   // Demo banner still visible
   await expect(page.getByRole('note', { name: /demo mode/i })).toBeVisible();
+});
+
+test('"View Matrix Traversal Experiment" CTA navigates through MT comparison journey', async ({ page }) => {
+  // Start on home page
+  await page.goto('/');
+  const ctaLink = page.getByRole('link', { name: /View Matrix Traversal Experiment/i });
+  await expect(ctaLink).toBeVisible();
+  await ctaLink.click();
+
+  // ComparePage auto-triggers for MT pair and navigates to MT comparison result
+  // MT classification: Regression Detected (+1538.6%)
+  await expect(page.getByRole('status', { name: /Regression detected/i })).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'BM_MatrixTraversal/repeats:10' })).toBeVisible();
+
+  // No high_cv caveat — candidate CV=4.01% is below threshold
+  await expect(
+    page.getByText('High variance detected'),
+  ).not.toBeVisible();
+
+  // Demo banner still visible
+  await expect(page.getByRole('note', { name: /demo mode/i })).toBeVisible();
+});
+
+test('MT comparison result page loads directly by comparison ID', async ({ page }) => {
+  await page.goto('/#/comparisons/demo-comparison-matrix');
+  await expect(page.getByRole('note', { name: /demo mode/i })).toBeVisible();
+  await expect(page.getByRole('status', { name: /Regression detected/i })).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'BM_MatrixTraversal/repeats:10' })).toBeVisible();
+});
+
+test('MT run detail pages load for both sessions', async ({ page }) => {
+  await page.goto('/#/runs/demo-matrix-baseline');
+  await expect(page.getByRole('note', { name: /demo mode/i })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /Matrix Traversal/i })).toBeVisible();
+
+  await page.goto('/#/runs/demo-matrix-candidate');
+  await expect(page.getByRole('heading', { name: /Matrix Traversal/i })).toBeVisible();
+});
+
+test('demo home is responsive at mobile viewport width (400px)', async ({ page }) => {
+  await page.setViewportSize({ width: 400, height: 800 });
+  await page.goto('/');
+  await expect(page.getByRole('note', { name: /demo mode/i })).toBeVisible();
+  await expect(page.getByRole('link', { name: /Compare Synthetic Runs/i })).toBeVisible();
+  await expect(page.getByRole('link', { name: /View Matrix Traversal Experiment/i })).toBeVisible();
+
+  // No horizontal scroll
+  const bodyScrollWidth = await page.evaluate(() => document.body.scrollWidth);
+  const viewportWidth = await page.evaluate(() => window.innerWidth);
+  expect(bodyScrollWidth).toBeLessThanOrEqual(viewportWidth + 2); // allow 2px rounding
+});
+
+test('demo comparison result is responsive at mobile viewport width (400px)', async ({ page }) => {
+  await page.setViewportSize({ width: 400, height: 800 });
+  await page.goto('/#/comparisons/demo-comparison-matrix');
+  await expect(page.getByRole('status', { name: /Regression detected/i })).toBeVisible();
+
+  const bodyScrollWidth = await page.evaluate(() => document.body.scrollWidth);
+  const viewportWidth = await page.evaluate(() => window.innerWidth);
+  expect(bodyScrollWidth).toBeLessThanOrEqual(viewportWidth + 2);
 });
